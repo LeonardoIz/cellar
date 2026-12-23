@@ -2735,7 +2735,7 @@
           "current_revision": {"type": "integer", "minimum": 1},
           "outdated": {"type": "boolean", "description": "The cited revision is older than the current one."},
           "removed": {"type": "boolean", "description": "The target, or its project, is currently in the trash or deleted for good."},
-          "purged": {"type": "boolean", "description": "The target was deleted for good: only its title remains and it cannot be read. Absent otherwise."},
+          "purged": {"type": "boolean", "description": "The target was deleted for good, or belongs to a project that did not come along when this one was imported: only its title remains and it cannot be read. Absent otherwise."},
           "project_id": {"$ref": "#/components/schemas/ID", "description": "The target's project. Absent when it is the project of the citing object."},
           "project": {"type": "string", "description": "The name of that other project."},
           "project_slug": {"type": "string", "description": "The slug of that other project. Absent once it was deleted for good."}

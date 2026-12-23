@@ -17,6 +17,12 @@ const MaxObjectBody = maxObjectBody
 // CreateObject and UpdateObject do. Titles are stored trimmed; callers check that.
 func ValidateDraft(d Draft) error { return validDraft(d) }
 
+// ValidType reports whether t is an object type.
+func ValidType(t string) bool {
+	_, ok := objectFields[t]
+	return ok
+}
+
 // ValidateProject checks a project slug and name as CreateProject does.
 func ValidateProject(slug, name string) error {
 	if err := validSlug(slug); err != nil {

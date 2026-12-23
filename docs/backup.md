@@ -52,7 +52,7 @@ docker run --rm --network none --user 1000:1000 --entrypoint /usr/bin/cellar \
   ghcr.io/leonardoiz/cellar:0.3.0 import -in /bundles/survey -project harbor-survey -data /data
 ```
 
-A bundle holds one project with its whole history, so a project that cites entries of another, or did in an earlier revision, cannot be exported: `export` names the first such citation. Move the whole server with a backup instead. Being cited by other projects does not matter.
+Entries of other projects that this one cites do not travel, and `export` says how many there are. Where the bundle is imported, those citations keep the title and the name of the project, but cannot be opened. 0.2.0 cannot import such a bundle.
 
 Private notes travel only with `-include-notes` on both sides. Clients of the source appear on the target as revoked clients, to keep the names of the authors. Artifact pages become private and get new addresses. Importing the same bundle again changes nothing, and a newer bundle adds its new revisions without touching what you edited.
 

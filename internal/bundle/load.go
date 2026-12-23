@@ -31,7 +31,7 @@ const (
 	maxMetadataBytes = 256 << 20 // all metadata files of one bundle together
 )
 
-// Bundle is a version 1 bundle directory that Load has verified completely. Its metadata
+// Bundle is a bundle directory that Load has verified completely. Its metadata
 // is in manifest order: objects and artifacts by ID, revisions ascending and references
 // in citation order. It holds the directory open; files are only ever opened beneath it,
 // at paths generated from validated IDs and digests, without following links.
@@ -46,10 +46,10 @@ type Bundle struct {
 	blobs  map[string]File
 }
 
-// Load opens dir read-only and verifies it as a version 1 bundle: strict canonical JSON,
+// Load opens dir read-only and verifies it as a bundle: strict canonical JSON,
 // generated paths, unique sorted IDs, valid project, object, author and artifact metadata,
 // consecutive revisions with consistent create, update and undo semantics, references to
-// present unremoved revisions and existing sections, note privacy, an exact file tree
+// present unremoved revisions and existing sections or to listed external ones, note privacy, an exact file tree
 // without links or special files, and the size and SHA-256 of every body and blob.
 // The caller must Close the bundle. Reads through OpenBody, ReadBody and OpenBlob verify
 // the bytes again, so an importer never relies on this check alone.
@@ -177,6 +177,8 @@ type loader struct {
 	authors  map[string]Author
 	owner    string
 	sections map[Reference]bool
+	external map[revKey]string // the type of each external revision
+	cited    map[revKey]bool   // the external revisions that something cites
 }
 
 func (l *loader) load() error {
@@ -216,6 +218,10 @@ func (l *loader) load() error {
 	if err := l.contents(objects); err != nil {
 		return err
 	}
+	if len(l.cited) != len(l.external) {
+		return bad("the manifest lists external revisions that nothing cites")
+	}
+	b.Summary.External = len(m.External)
 	for _, f := range m.Blobs {
 		if err := l.drain(f); err != nil {
 			return err
@@ -249,14 +255,14 @@ func (l *loader) readJSON(rel string, v any) error {
 	}
 	canon, err := json.MarshalIndent(v, "", "  ")
 	if err != nil || !bytes.Equal(append(canon, '\n'), data) {
-		return bad("%s is not canonical version %d JSON", rel, Version)
+		return bad("%s is not canonical JSON", rel)
 	}
 	return nil
 }
 
 func (l *loader) manifest() error {
 	m := &l.b.Manifest
-	if m.Format != Format || m.Version != Version {
+	if want := map[bool]int{true: VersionExternal, false: Version}[len(m.External) > 0]; m.Format != Format || m.Version != want {
 		return bad("unsupported format %q version %d", m.Format, m.Version)
 	}
 	p := m.Project
@@ -287,6 +293,37 @@ func (l *loader) manifest() error {
 			return bad("manifest blob %d: digests must be unique, sorted and at their generated path", i+1)
 		}
 		l.b.blobs[f.SHA256] = f
+	}
+	return l.externals()
+}
+
+// externals checks what the bundle says about entries of other projects.
+func (l *loader) externals() error {
+	m := &l.b.Manifest
+	l.external, l.cited = map[revKey]string{}, map[revKey]bool{}
+	names := map[string]string{} // project ID → name
+	for i, x := range m.External {
+		if !safeID(x.ID) || i > 0 && x.ID <= m.External[i-1].ID || !core.ValidType(x.Type) || len(x.Revisions) == 0 {
+			return bad("manifest external %d: IDs must be unique and sorted, with a type and revisions", i+1)
+		}
+		if slices.ContainsFunc(m.Objects, func(e Entry) bool { return e.ID == x.ID }) {
+			return bad("external object %s is in the bundle", x.ID)
+		}
+		if name, ok := names[x.ProjectID]; !safeID(x.ProjectID) || x.ProjectID == m.Project.ID || ok && name != x.Project ||
+			core.ValidateName(x.Project) != nil || strings.TrimSpace(x.Project) != x.Project {
+			return bad("external object %s: invalid project", x.ID)
+		}
+		names[x.ProjectID] = x.Project
+		if x.Type == core.TypeNote && !m.IncludeNotes {
+			return bad("external object %s is a note but the bundle excludes notes", x.ID)
+		}
+		for j, r := range x.Revisions {
+			if r.Revision < 1 || j > 0 && r.Revision <= x.Revisions[j-1].Revision ||
+				core.ValidateName(r.Title) != nil || strings.TrimSpace(r.Title) != r.Title {
+				return bad("external object %s: revisions must be unique and sorted, with a title", x.ID)
+			}
+			l.external[revKey{x.ID, r.Revision}] = x.Type
+		}
 	}
 	return nil
 }
@@ -552,6 +589,13 @@ func (l *loader) contents(objects map[string]*Object) error {
 }
 
 func (l *loader) reference(objects map[string]*Object, srcType string, f Reference, where string) error {
+	if typ, ok := l.external[revKey{f.ObjectID, f.Revision}]; ok {
+		if typ == core.TypeNote && srcType != core.TypeNote {
+			return bad("%s: only notes may cite notes", where)
+		}
+		l.cited[revKey{f.ObjectID, f.Revision}] = true
+		return nil
+	}
 	t, ok := objects[f.ObjectID]
 	switch {
 	case !ok:

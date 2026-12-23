@@ -1,6 +1,6 @@
 // Package bundle writes one project as a portable Markdown bundle.
 //
-// Layout of a bundle directory, version 1. Every path is generated from validated IDs,
+// Layout of a bundle directory. Every path is generated from validated IDs,
 // revision numbers and digests, never from titles or filenames:
 //
 //	manifest.json                    format, version, source project and an index of the files below
@@ -35,10 +35,13 @@ import (
 	"github.com/LeonardoIz/cellar/internal/blobs"
 )
 
-// Format and Version identify the bundle layout in manifest.json.
+// Format and Version identify the bundle layout in manifest.json. A bundle that cites
+// entries of other projects has VersionExternal and lists them in Manifest.External; any
+// other keeps Version, which builds before 0.3.0 can read.
 const (
-	Format  = "cellar-project-bundle"
-	Version = 1
+	Format          = "cellar-project-bundle"
+	Version         = 1
+	VersionExternal = 2
 )
 
 // Manifest is the content of manifest.json.
@@ -50,6 +53,24 @@ type Manifest struct {
 	Objects      []Entry `json:"objects"`
 	Artifacts    []Entry `json:"artifacts"`
 	Blobs        []File  `json:"blobs"`
+	// External lists what the project cites of others, which does not travel.
+	External []External `json:"external,omitempty"`
+}
+
+// External is an entry of another project that the exported one cites. Only the titles of
+// the cited revisions and the name of its project are written.
+type External struct {
+	ID        string             `json:"id"`
+	Type      string             `json:"type"`
+	ProjectID string             `json:"project_id"`
+	Project   string             `json:"project"`
+	Revisions []ExternalRevision `json:"revisions"`
+}
+
+// ExternalRevision is a cited revision of an External.
+type ExternalRevision struct {
+	Revision int    `json:"revision"`
+	Title    string `json:"title"`
 }
 
 // Project identifies the source project.
@@ -107,7 +128,7 @@ type Revision struct {
 	CreatedAt  string            `json:"created_at"`
 }
 
-// Reference pins an exact revision of another exported object, optionally one section, in citation order.
+// Reference pins an exact revision of another exported object or an External, optionally one section, in citation order.
 type Reference struct {
 	ObjectID string `json:"object_id"`
 	Revision int    `json:"revision"`
@@ -148,6 +169,7 @@ type Summary struct {
 	ArtifactRevisions int
 	Blobs             int
 	BlobBytes         int64
+	External          int // entries of other projects cited but not included
 }
 
 // testHookSnapshot, if set, runs once the read snapshot has started.
@@ -259,8 +281,15 @@ func (w *writer) export(ctx context.Context, tx *sql.Tx, bs *blobs.Store, opt Op
 	if err != nil {
 		return sum, err
 	}
-	if err := onlyOwnRefs(ctx, tx, p.ID, opt.IncludeNotes); err != nil {
+	if m.External, err = loadExternal(ctx, tx, p.ID, opt.IncludeNotes); err != nil {
 		return sum, err
+	}
+	external := map[string]bool{}
+	for _, x := range m.External {
+		external[x.ID] = true
+	}
+	if sum.External = len(m.External); sum.External > 0 {
+		m.Version = VersionExternal
 	}
 	refs, err := loadRefs(ctx, tx, p.ID, opt.IncludeNotes)
 	if err != nil {
@@ -268,7 +297,7 @@ func (w *writer) export(ctx context.Context, tx *sql.Tx, bs *blobs.Store, opt Op
 	}
 	for key, list := range refs {
 		for _, r := range list {
-			if _, ok := objects[r.ObjectID]; !ok {
+			if _, ok := objects[r.ObjectID]; !ok && !external[r.ObjectID] {
 				return sum, fmt.Errorf("revision %d of object %s cites %s, which is not exported", key.rev, key.id, r.ObjectID)
 			}
 		}
@@ -363,25 +392,35 @@ const noteClause = `(o.type <> 'note' OR ?2)`
 const exportedClause = noteClause + ` AND (o.purged_at IS NULL OR EXISTS (
 	SELECT 1 FROM refs f JOIN objects c ON c.id = f.object_id WHERE f.target_id = o.id AND c.project_id = ?1))`
 
-// onlyOwnRefs refuses a project that cites another one: a bundle holds a single project and
-// every revision of it, so the target would be missing wherever it is imported.
-func onlyOwnRefs(ctx context.Context, tx *sql.Tx, projectID string, notes bool) error {
-	var source, title, target, project string
-	var rev int
-	err := tx.QueryRowContext(ctx, `SELECT o.id, f.revision, r.title, tr.title, p.name
-		FROM refs f JOIN objects o ON o.id = f.object_id JOIN revisions r ON r.object_id = o.id AND r.revision = f.revision
+// loadExternal lists the cited revisions of other projects' entries, with nothing but
+// their titles, by object ID and revision.
+func loadExternal(ctx context.Context, tx *sql.Tx, projectID string, notes bool) ([]External, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT t.id, t.type, p.id, p.name, tr.revision, tr.title
+		FROM refs f JOIN objects o ON o.id = f.object_id
 		JOIN objects t ON t.id = f.target_id JOIN projects p ON p.id = t.project_id
 		JOIN revisions tr ON tr.object_id = t.id AND tr.revision = f.target_revision
-		WHERE o.project_id = ?1 AND t.project_id <> ?1 AND `+noteClause+` ORDER BY f.object_id, f.revision, f.position LIMIT 1`, projectID, notes).
-		Scan(&source, &rev, &title, &target, &project)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
+		WHERE o.project_id = ?1 AND t.project_id <> ?1 AND `+noteClause+` ORDER BY t.id, tr.revision`, projectID, notes)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return fmt.Errorf("revision %d of %q (%s) cites %q in the project %q: a bundle holds one project with its whole history, so a project that has cited another cannot be exported on its own; make a backup of the server instead",
-		rev, title, source, target, project)
+	defer rows.Close()
+	var list []External
+	for rows.Next() {
+		var x External
+		var r ExternalRevision
+		if err := rows.Scan(&x.ID, &x.Type, &x.ProjectID, &x.Project, &r.Revision, &r.Title); err != nil {
+			return nil, err
+		}
+		if !safeID(x.ID) || !safeID(x.ProjectID) {
+			return nil, fmt.Errorf("object ID %q has an unexpected form", x.ID)
+		}
+		if n := len(list); n == 0 || list[n-1].ID != x.ID {
+			list = append(list, x)
+		}
+		last := &list[len(list)-1]
+		last.Revisions = append(last.Revisions, r)
+	}
+	return list, rows.Err()
 }
 
 func loadObjects(ctx context.Context, tx *sql.Tx, projectID string, notes bool) (map[string]*Object, error) {

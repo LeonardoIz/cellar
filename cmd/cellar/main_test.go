@@ -510,12 +510,39 @@ func TestExportCommand(t *testing.T) {
 	if err == nil {
 		_, err = svc.CreateObject(ctx, owner, "alpha", "", core.Draft{Type: core.TypeNote, Title: "private", Body: "private"})
 	}
+	var cited core.Object
+	if err == nil {
+		cited, err = svc.CreateObject(ctx, owner, "alpha", "", core.Draft{Type: core.TypeNote, Title: "cited"})
+	}
+	if err == nil {
+		_, err = svc.CreateProject(ctx, owner, "beta", "Beta")
+	}
+	if err == nil {
+		_, err = svc.CreateObject(ctx, owner, "beta", "", core.Draft{Type: core.TypeNote, Title: "citing", References: []core.RefInput{{ObjectID: cited.ID}}})
+	}
 	db.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := filepath.Join(parent, "bundle")
 	var stdout bytes.Buffer
+
+	// What a project cites of others does not travel, and every command says so.
+	beta := filepath.Join(parent, "beta")
+	for _, args := range [][]string{
+		{"export", "-data", dir, "-project", "beta", "-out", beta, "-include-notes"},
+		{"verify-bundle", "-in", beta},
+		{"import", "-data", dir, "-in", beta, "-project", "copy", "-include-notes"},
+	} {
+		stdout.Reset()
+		if err := run(args, &stdout, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(stdout.String(), "Notice: it cites 1 entry of other projects") {
+			t.Fatalf("%s: stdout %q", args[0], stdout.String())
+		}
+	}
+	stdout.Reset()
 	if err := run([]string{"export", "-data", dir, "-project", "alpha", "-out", out}, &stdout, io.Discard); err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +559,7 @@ func TestExportCommand(t *testing.T) {
 	if err := run([]string{"export", "-data", dir, "-project", "alpha", "-out", out + "-notes", "-include-notes"}, &stdout, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stdout.String(), "1 objects") {
+	if !strings.Contains(stdout.String(), "2 objects") || strings.Contains(stdout.String(), "Notice") {
 		t.Fatalf("stdout %q", stdout.String())
 	}
 
@@ -541,7 +568,7 @@ func TestExportCommand(t *testing.T) {
 	if err := run([]string{"verify-bundle", "-data", missing, "-in", out + "-notes"}, &stdout, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if got := stdout.String(); !strings.Contains(got, "notes included, 1 objects, 1 revisions") || !strings.Contains(got, "project alpha") {
+	if got := stdout.String(); !strings.Contains(got, "notes included, 2 objects, 2 revisions") || !strings.Contains(got, "project alpha") {
 		t.Fatalf("stdout %q", got)
 	}
 	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
@@ -553,7 +580,7 @@ func TestExportCommand(t *testing.T) {
 		}
 	}
 	notes, _ := filepath.Glob(filepath.Join(out+"-notes", "objects", "*", "1.md"))
-	if len(notes) != 1 || os.WriteFile(notes[0], []byte("tampered"), 0o600) != nil {
+	if len(notes) != 2 || os.WriteFile(notes[0], []byte("tampered"), 0o600) != nil {
 		t.Fatalf("note bodies %v", notes)
 	}
 	if err := run([]string{"verify-bundle", "-in", out + "-notes"}, io.Discard, io.Discard); !errors.Is(err, bundle.ErrInvalid) {

@@ -195,7 +195,8 @@ func TestLoadRejectsInvalidBundles(t *testing.T) {
 	}{
 		// Format and strict JSON.
 		"missing manifest":    {plain, func(d string) { os.Remove(filepath.Join(d, manifestPath)) }},
-		"future version":      {plain, manifest(func(m *Manifest) { m.Version = 2 })},
+		"future version":      {plain, manifest(func(m *Manifest) { m.Version = 3 })},
+		"external version":    {plain, manifest(func(m *Manifest) { m.Version = VersionExternal })},
 		"unknown field":       {plain, replace(manifestPath, `"version": 1,`, `"version": 1, "extra": 1,`)},
 		"duplicate key":       {plain, replace(manifestPath, `"version": 1,`, `"version": 1, "version": 1,`)},
 		"reformatted":         {plain, replace(manifestPath, "\n  ", "\n ")},
