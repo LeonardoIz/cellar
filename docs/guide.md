@@ -2,7 +2,7 @@
 
 ## Find your way
 
-- **Home** lists your spaces, which are **Global** and every project, with the latest handoffs to resume and what changed last. The map draws your items and the references between them. Turn it off in **Settings**, **Account**.
+- **Home** lists your spaces, which are **Global** and every project, with the latest open handoffs to resume and what changed last. The map draws your items and the references between them. Turn it off in **Settings**, **Account**.
 - **Global** holds instructions, decisions, findings and skills for any task, outside every project.
 - **Artifacts** lists the files of every project.
 - **Search and commands** opens with **Ctrl** or **Cmd** + **K**, or `/`. It finds entries, moves between pages and creates new ones.
@@ -31,6 +31,8 @@ Notes are GitHub-flavoured Markdown, with tables, task lists, alerts, footnotes,
 Drafts live only in the open page. Leaving one asks first.
 
 **Revisions and conflicts.** Every save adds a revision. If someone else saved first, Cellar shows their version beside your draft and you choose which to keep. **Revision history** compares revisions and undoes the last one.
+
+**Handoffs** say where a piece of work stands and what comes next. Choose **Mark as done** when it is finished: agents then stop receiving it as context, but it stays searchable, and **Reopen** brings it back.
 
 **Canvases** hold text, sticky notes, shapes, groups, images, cards that cite an entry and arrows. Double-click an element, or press Enter, to write on it. Copy, cut and paste also work between canvases, and Ctrl+D duplicates. Drag the background with Shift, or with **Select an area**, to select several elements and then align or distribute them. A dragged element snaps to its neighbours; hold Alt to move it freely. Bring elements to the front or send them to the back with `]` and `[`; groups stay below the rest and arrows between both. An arrow can start and end at a fixed side, with an arrowhead at either end. Paste or drop images to place them: they become artifacts too, so Cellar asks first. If an agent changes a canvas while you edit it, your changes are applied on top of its revision. Export a canvas as PNG, SVG or JSON.
 

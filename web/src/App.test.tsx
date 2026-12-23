@@ -51,6 +51,8 @@ let artifactPage: { visibility: string; title: string; description: string };
 type GlobalRev = { title: string; description?: string; body: string; removed?: boolean; action?: string; author: typeof owner; created_at: string };
 let globals: { id: string; kind: string; revs: GlobalRev[] }[];
 let grantTtl: number;
+let historyPage: number; // revisions per page of both histories
+let searchPartial: boolean; // no entry has every word
 
 // Only per-device preferences may be stored: IDs under the owner's and project's key, never titles, bodies or tokens.
 function onlyPrefs(...secrets: string[]) {
@@ -142,7 +144,7 @@ function seed() {
   ];
 }
 
-const summary = (o: Obj, r: Rev) => ({ object_id: o.id, type: o.type, revision: r.revision, action: r.action, undoes: r.undoes, removed: r.removed, format: r.fields.canvas ? "canvas" : "markdown", title: r.title, author: r.author, created_at: r.created_at });
+const summary = (o: Obj, r: Rev) => ({ object_id: o.id, type: o.type, revision: r.revision, action: r.action, undoes: r.undoes, removed: r.removed, format: r.fields.canvas ? "canvas" : "markdown", title: r.title, ...(o.type === "handoff" && r.fields.status === "done" && { closed: true }), author: r.author, created_at: r.created_at });
 const full = (o: Obj, r: Rev) => ({ ...summary(o, r), id: o.id, current_revision: o.revs.length, body: r.body, fields: r.fields, references: r.references });
 const invalid = (msg: string) => json(400, { error: { code: "invalid", message: `invalid: ${msg}` } });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -297,7 +299,7 @@ async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
       ...Object.entries(byProject).filter(([pid]) => !only || pid === only).flatMap(([pid, store]) =>
         Object.values(store)
           .filter((o) => !o.revs.at(-1)!.removed)
-          .map((o) => { const r = o.revs.at(-1)!; return { kind: "object", id: o.id, project_id: pid, type: o.type, format: r.fields.canvas ? "canvas" : "markdown", title: r.title, revision: r.revision, updated_at: r.created_at }; }),
+          .map((o) => { const r = o.revs.at(-1)!; return { kind: "object", id: o.id, project_id: pid, type: o.type, format: r.fields.canvas ? "canvas" : "markdown", title: r.title, ...(r.fields.status === "done" && { closed: true }), revision: r.revision, updated_at: r.created_at }; }),
       ),
       ...Object.entries(artifacts).filter(([pid]) => !only || pid === only).flatMap(([pid, revs]) =>
         [...new Set(revs.map((a) => a.id))].map((id) => { const a = revs.filter((x) => x.id === id).at(-1)!; return { kind: "artifact", id, project_id: pid, media_type: a.declared_media_type, title: a.filename, revision: a.revision, updated_at: a.created_at }; }),
@@ -430,7 +432,15 @@ async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
     const b = body as { mode: string; revision: number };
     return json(201, { url: `${grantOrigin}/g/${"Tk".repeat(21)}x`, mode: b.mode, revision: b.revision, expires_at: new Date(Date.now() + grantTtl).toISOString() });
   }
-  if (pm[2] === "/history/artifacts") return json(200, { revisions: [...(artifacts[pm[1]] ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at)) });
+  // One page of a history; the cursor names its last revision, so new ones do not move it.
+  const paged = (name: string, all: { created_at: string; id?: string; object_id?: string; revision: number }[]) => {
+    const key = (x: (typeof all)[number]) => `${x.id ?? x.object_id}_${x.revision}`;
+    all.sort((a, b) => b.created_at.localeCompare(a.created_at));
+    const from = all.findIndex((x) => key(x) === url.searchParams.get("before")) + 1;
+    const page = all.slice(from, from + historyPage);
+    return json(200, { [name]: page, ...(from + historyPage < all.length && { next_before: key(page.at(-1)!) }) });
+  };
+  if (pm[2] === "/history/artifacts") return paged("revisions", [...(artifacts[pm[1]] ?? [])]);
   if (pm[2] === "/artifacts") {
     const all = artifacts[pm[1]] ?? [];
     const current = all.filter((a) => a.revision === Math.max(...all.filter((b) => b.id === a.id).map((b) => b.revision)));
@@ -469,7 +479,7 @@ async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
   }
   if (pm[2] === "/history") {
     const all = Object.values(store).flatMap((o) => o.revs.map((r) => summary(o, r)));
-    return json(200, { changes: all.sort((a, b) => b.created_at.localeCompare(a.created_at)) });
+    return paged("changes", all);
   }
   if (pm[2] === "/objects" && method === "POST") {
     const b = body as { type: string; title: string; body: string; fields?: Record<string, string>; references?: [] };
@@ -494,7 +504,7 @@ async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
       .map((o) => ({ o, r: o.revs.at(-1)! }))
       .filter(({ r }) => !r.removed && words.every((w) => `${r.title} ${r.body}`.toLowerCase().includes(w)))
       .map(({ o, r }) => ({ object_id: o.id, type: o.type, title: r.title, revision: r.revision, snippet: r.body, author: r.author, created_at: r.created_at }));
-    if (sem.state !== "active" || !semanticHits) return json(200, { results, search_modes: ["fts5"] });
+    if (sem.state !== "active" || !semanticHits) return json(200, { results, search_modes: ["fts5"], ...(searchPartial && { partial: true }) });
     // A meaning match: the report contains none of the words.
     const o = store.report;
     const extra = o && !results.some((x) => x.object_id === o.id) ? [{ object_id: o.id, type: o.type, title: o.revs.at(-1)!.title, revision: o.revs.length, snippet: "Gauge G-7 drifts", author: owner, created_at: t(10) }] : [];
@@ -622,6 +632,8 @@ async function liveReady() {
 
 beforeEach(() => {
   seed();
+  historyPage = 100;
+  searchPartial = false;
   FakeSocket.all = [];
   FakeSocket.autoOpen = true;
   vi.stubGlobal("WebSocket", FakeSocket);
@@ -3457,7 +3469,7 @@ test("tests, then explicitly activates a profile without resending the shown que
   sem.last_search = "transient";
   await searchFor(user, "nothing");
   expect(await screen.findByText(/Local matches only this time/)).toBeTruthy();
-  expect(screen.getByText(/Every word must appear/)).toBeTruthy();
+  expect(screen.getByText(/None of the words appear/)).toBeTruthy();
   const gets = semCalls().filter((c) => c.method === "GET").length;
   await user.click(toggle());
   await user.click(within(panel()).getByRole("button", { name: "Refresh" }));
@@ -3976,6 +3988,85 @@ test("deleting an artifact asks first and returns to a list without it", async (
   expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual(["/projects/p1/artifacts/a1"]);
   expect(location.pathname).toBe("/p/harbor-survey/artifacts");
   await waitFor(() => expect(within(projectPane()).queryByRole("button", { name: "gauge-chart.png" })).toBeNull());
+});
+
+test("activity loads older changes on demand and never shows a gap between its lists", async () => {
+  historyPage = 2;
+  const user = await signIn();
+  await goSection(user, "Activity");
+  const titles = () => within(projectPane()).getAllByRole("button").filter((b) => b.classList.contains("doc-title")).map((b) => b.textContent);
+  const all = [
+    "Replace gauge G-7 before March",
+    "gauge-chart.png",
+    "Tide gauge review",
+    "Budget worries",
+    "Decide G-7 replacement <img src=x onerror=alert(1)>",
+    "gauge-chart.png",
+    "Replace gauge G-7 before March",
+    "Tide gauge review",
+  ];
+  // Two entries are loaded, and both changes of the file: the older one waits for the entries in between.
+  await waitFor(() => expect(titles()).toEqual(all.slice(0, 3)));
+  const older = () => screen.findByRole("button", { name: "Show older changes" });
+  await user.click(await older());
+  await waitFor(() => expect(titles()).toEqual(all.slice(0, 5)));
+
+  // A new change arrives: the pages already shown stay, without repeats.
+  objects.handoff.revs.push(rev(2, "Request a second quote", { created_at: t(40), fields: { next_action: "Wait" } }));
+  change({ kind: "objects", project_id: "p1", object_id: "handoff", revision: 2 });
+  await waitFor(() => expect(titles()[0]).toBe("Request a second quote"));
+  expect(new Set(titles()).size).toBe(titles().length);
+
+  while (screen.queryByRole("button", { name: "Show older changes" })) {
+    const n = titles().length;
+    await user.click(await older());
+    await waitFor(() => expect(titles().length).toBeGreaterThan(n));
+  }
+  expect(titles()).toEqual(["Request a second quote", ...all]);
+});
+
+test("a handoff is marked as done and reopened, keeping its content, and leaves Continue on Home", async () => {
+  const user = await signIn();
+  await goSection(user, "Memory");
+  await user.click(await screen.findByRole("button", { name: /Decide G-7 replacement/ }));
+  await user.click(await screen.findByRole("button", { name: "Mark as done" }));
+  expect(await screen.findByText(/Done\. Agents no longer get it as context\./)).toBeTruthy();
+  const before = objects.handoff.revs[0];
+  const post = calls.filter((c) => c.method === "POST").at(-1)!;
+  expect(post.path).toBe("/projects/p1/objects/handoff/revisions");
+  expect(post.body).toMatchObject({ expected_revision: 1, title: before.title, body: before.body, fields: { ...before.fields, status: "done" } });
+  expect((post.body as { references: unknown[] }).references).toHaveLength(before.references.length);
+
+  // Editing a finished handoff keeps it finished.
+  await user.click(screen.getByRole("button", { name: "Edit handoff" }));
+  await user.type(await screen.findByLabelText(/Next action/), " now");
+  await user.click(screen.getByRole("button", { name: /^Save/ }));
+  await waitFor(() => expect(objects.handoff.revs).toHaveLength(3));
+  expect(objects.handoff.revs[2].fields.status).toBe("done");
+
+  await user.click(await screen.findByRole("button", { name: "Reopen" }));
+  expect(await screen.findByRole("button", { name: "Mark as done" })).toBeTruthy();
+  expect(objects.handoff.revs[3].fields).toEqual({ ...before.fields, next_action: `${before.fields.next_action} now` });
+});
+
+test("Home continues with the open handoff, not a newer finished one, and Memory lists it first", async () => {
+  byProject.p1.closed = { id: "closed", type: "handoff", revs: [rev(1, "Already finished", { created_at: t(45), fields: { next_action: "None", status: "done" } })] };
+  history.replaceState(null, "", "/#/");
+  const user = await signIn();
+  await screen.findByRole("heading", { level: 1, name: "Home" });
+  const links = within(await within(home()).findByRole("region", { name: "Continue" })).getAllByRole("link");
+  expect(links.map((a) => a.getAttribute("href"))).toEqual(["/p/harbor-survey/memory/handoff/r1"]);
+  await user.click(links[0]);
+  await backToList(user);
+  const rows = within(await screen.findByRole("region", { name: "Handoffs" })).getAllByRole("listitem");
+  expect(rows.map((r) => /Done/.test(r.textContent!))).toEqual([false, true]);
+});
+
+test("a search that finds only some of the words says so", async () => {
+  searchPartial = true;
+  const user = await signIn();
+  await searchFor(user, "budget");
+  expect(await screen.findByText("Nothing has every word. These results have some of them.")).toBeTruthy();
 });
 
 test("activity merges entry and artifact changes newest first and filters them by author, section, operation and date", async () => {

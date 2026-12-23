@@ -21,6 +21,8 @@ An entry of a project is an *object* of type `document`, `note`, `finding`, `dec
 Every change adds an immutable revision, numbered from 1. Undoing and deleting also add one.
 
 - **Conflicts.** An update sends `expected_revision`, the last revision it saw. If the object changed since, the answer is `409` with `error.current_revision`.
+- **Handoffs.** `status` set to `done` in `fields` closes one, and context leaves it out. An update replaces every field, so send it again to keep a handoff closed.
+- **Pages.** The history returns 100 revisions unless `limit` says otherwise. While older ones remain, the answer has `next_before`, to pass as `before`. A list of objects is complete unless you send `limit`, and then continues with `next_after` and `after`.
 - **Retries.** With an `Idempotency-Key` header, repeating a write returns the first result. The same key with a different request is `409`.
 - **References** pin a revision of another object in the same project and optionally a section, by its exact heading. At most 50.
 

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/LeonardoIz/cellar/internal/core"
+	"github.com/LeonardoIz/cellar/internal/documents"
 	"github.com/LeonardoIz/cellar/internal/registry"
 )
 
@@ -79,6 +80,8 @@ type revertedOut struct {
 type listObjectsIn struct {
 	Project string `json:"project" jsonschema:"project slug or ID"`
 	Type    string `json:"type,omitempty" jsonschema:"document, finding, decision or handoff; empty lists all"`
+	After   string `json:"after,omitempty" jsonschema:"object ID to continue after; pass next_after from the previous page"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"1 to 200, default 50"`
 }
 
 type recordIn struct {
@@ -157,6 +160,8 @@ type projectsOut struct {
 
 type objectsOut struct {
 	Objects []core.Change `json:"objects"`
+	// NextAfter is set when more objects remain.
+	NextAfter string `json:"next_after,omitempty"`
 }
 
 // catalog is the content module: the operations clients run through execute.
@@ -237,10 +242,10 @@ func catalog(svc *core.Service) []registry.Operation {
 			func(ctx context.Context, p core.Principal, in revertIn) (revertedOut, error) {
 				return revertedOut{in.ID}, svc.Revert(ctx, p, in.ID)
 			}),
-		registry.New(read("objects.list", "List a project's current objects (documents, findings, decisions, handoffs) with ID, type, revision, title and author, to find IDs for read and references.", registry.PermObjectsRead),
+		registry.New(read("objects.list", "List a project's current objects (documents, findings, decisions, handoffs) with ID, type, revision, title and author, in pages, to find IDs for read and references. closed marks a finished handoff.", registry.PermObjectsRead),
 			func(ctx context.Context, p core.Principal, in listObjectsIn) (objectsOut, error) {
-				objs, err := svc.ListObjects(ctx, p, in.Project, in.Type, false)
-				return objectsOut{objs}, err
+				list, next, err := documents.ListPage(ctx, svc, p, in.Project, core.ListOptions{Type: in.Type, After: in.After, Limit: in.Limit})
+				return objectsOut{list, next}, err
 			}),
 		registry.New(write("objects.delete", "Move an object at expected_revision to the trash, where trash.restore brings it back for 30 days. Only when the user asked for it. Needs full access."),
 			func(ctx context.Context, p core.Principal, in objectDeleteIn) (objectDeletedOut, error) {
@@ -296,7 +301,7 @@ func catalog(svc *core.Service) []registry.Operation {
 			record(core.TypeFinding)),
 		registry.New(write("decisions.record", "Record a decision and its reason citing pinned evidence. Returns the stored object at revision 1."),
 			record(core.TypeDecision)),
-		registry.New(write("handoffs.record", "Leave a handoff for the next agent: objective, progress, next action and pinned references. Returns the stored object at revision 1."),
+		registry.New(write("handoffs.record", "Leave a handoff for the next agent: objective, progress, next action and pinned references. Close it with memory.update once its work is done. Returns the stored object at revision 1."),
 			func(ctx context.Context, p core.Principal, in handoffIn) (core.Object, error) {
 				fields := map[string]string{"next_action": in.NextAction}
 				if in.Progress != "" {

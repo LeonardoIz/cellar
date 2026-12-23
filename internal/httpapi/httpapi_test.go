@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -403,7 +405,7 @@ func TestHandoffScenarioOverREST(t *testing.T) {
 	if _, after := e.raw(proj+"/context", b); strings.Contains(string(after), "Replace gauge") || !strings.Contains(string(after), "Brightwater") {
 		t.Fatalf("context after undo: %s", after)
 	}
-	if got := e.expect(200, "GET", proj+"/search?q=replace%20gauge", b, nil).body["results"].([]any); len(got) != 0 {
+	if got := e.expect(200, "GET", proj+"/search?q=replace", b, nil).body["results"].([]any); len(got) != 0 {
 		t.Fatalf("undone decision still searchable: %v", got)
 	}
 	history := e.expect(200, "GET", "/api/v1/projects/harbor-survey/history", owner, nil).body["changes"].([]any)
@@ -411,6 +413,25 @@ func TestHandoffScenarioOverREST(t *testing.T) {
 	if latest["action"] != "undo" || latest["object_id"] != dID || len(history) != 7 {
 		t.Fatalf("history = %v", history)
 	}
+	// Pages join into the same list, and only a page with more after it says so.
+	hist := "/api/v1/projects/harbor-survey/history?limit=4"
+	first := e.expect(200, "GET", hist, owner, nil).body
+	next, _ := first["next_before"].(string)
+	second := e.expect(200, "GET", hist+"&before="+url.QueryEscape(next), owner, nil).body
+	if joined := append(first["changes"].([]any), second["changes"].([]any)...); next == "" || second["next_before"] != nil || !reflect.DeepEqual(joined, history) {
+		t.Fatalf("pages %v, %v", first, second)
+	}
+	page := e.expect(200, "GET", objs+"?limit=1", owner, nil).body
+	after, _ := page["next_after"].(string)
+	rest := e.expect(200, "GET", objs+"?limit=500&after="+after, owner, nil).body
+	if joined := append(page["objects"].([]any), rest["objects"].([]any)...); after == "" || rest["next_after"] != nil ||
+		!reflect.DeepEqual(joined, e.expect(200, "GET", objs, owner, nil).body["objects"]) {
+		t.Fatalf("object pages %v, %v", page, rest)
+	}
+	for _, bad := range []string{"?limit=0", "?limit=501", "?limit=x", "?before=x", "?other=1"} {
+		e.expect(400, "GET", "/api/v1/projects/harbor-survey/history"+bad, owner, nil)
+	}
+	e.expect(400, "GET", objs+"?limit=0", owner, nil)
 	authors := map[string]int{}
 	for _, c := range history {
 		authors[c.(map[string]any)["author"].(map[string]any)["name"].(string)]++

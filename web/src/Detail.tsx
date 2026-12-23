@@ -102,6 +102,13 @@ export function Detail({ api, projectId, selection, onSelect, onChanged, onDelet
               <dd>{x.fields?.progress || <span className="muted">Not recorded</span>}</dd>
               <dt>Next action</dt>
               <dd>{x.fields?.next_action}</dd>
+              <dt>Status</dt>
+              <dd>
+                {x.fields?.status === "done" ? "Done. Agents no longer get it as context." : "Open"}
+                {x.revision === x.current_revision && (
+                  <Finish api={api} projectId={projectId} x={x} onSaved={(n) => (revs.reload(), onChanged(), show(n))} />
+                )}
+              </dd>
             </dl>
           )}
 
@@ -217,6 +224,45 @@ function InTrash({ api, id, onRestored }: { api: Api; id: string; onRestored: ()
 }
 
 type UndoProps = Omit<Props, "selection" | "onEdit" | "refresh" | "onSelect" | "onDeleted"> & { objectId: string; revs: ReturnType<typeof useLoad<Change[]>>; onSelect: (revision: number) => void };
+
+// Marks a handoff as done or opens it again: a new revision that changes nothing else.
+function Finish({ api, projectId, x, onSaved }: { api: Api; projectId: string; x: CellarObject; onSaved: (revision: number) => void }) {
+  const [state, setState] = useState({ busy: false, error: "" });
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
+  const { status, ...fields } = x.fields ?? {};
+  async function save() {
+    setState({ busy: true, error: "" });
+    try {
+      const res = await api<CellarObject>(o(projectId, x.id, "/revisions"), {
+        method: "POST",
+        body: {
+          expected_revision: x.revision,
+          title: x.title,
+          body: x.body,
+          fields: status === "done" ? fields : { ...fields, status: "done" },
+          references: (x.references ?? []).map((r) => ({ object_id: r.object_id, revision: r.cited_revision, ...(r.section ? { section: r.section } : {}) })),
+        },
+        headers: { "Idempotency-Key": `ui-finish-${crypto.randomUUID()}` },
+      });
+      if (!mounted.current) return; // the owner moved on; the live stream refreshes the lists
+      setState({ busy: false, error: "" });
+      onSaved(res.revision);
+    } catch (err) {
+      if (mounted.current) setState({ busy: false, error: message(err) });
+    }
+  }
+  return (
+    <>
+      {" "}
+      <button className="secondary small" onClick={save} disabled={state.busy}>{status === "done" ? "Reopen" : "Mark as done"}</button>
+      {state.error && <span role="alert" className="error"> Not saved: {state.error}</span>}
+    </>
+  );
+}
 
 type UndoState =
   | { step: "idle" }

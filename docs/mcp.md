@@ -44,7 +44,7 @@ The client sees six tools, however many operations Cellar has, so the catalog co
 
 ### Context
 
-`context` returns compact JSON of at most `max_tokens` tokens, counted with `cl100k_base`. Handoffs come first, then decisions, findings and documents. Matches for `task` lead each group. Each reference gives the cited and the current revision, so an agent can tell when the evidence has changed. What does not fit is named in `more`, to read or search later. Private notes are never included.
+`context` returns compact JSON of at most `max_tokens` tokens, counted with `cl100k_base`. Open handoffs come first, then decisions, findings and documents. Matches for `task` lead each group. Each reference gives the cited and the current revision, so an agent can tell when the evidence has changed. What does not fit is named in `more`, to read or search later. Private notes are never included.
 
 ## Operations
 
@@ -54,10 +54,10 @@ The client sees six tools, however many operations Cellar has, so the catalog co
 | --- | --- |
 | `projects.list` | List projects |
 | `projects.create`, `projects.update`, `projects.delete` | Manage projects (`full`) |
-| `objects.list` | List the entries of a project |
+| `objects.list` | List the entries of a project, 50 per page unless `limit` says otherwise |
 | `objects.delete` | Move an entry to the trash (`full`) |
 | `findings.record`, `decisions.record`, `handoffs.record` | Record memory with pinned references |
-| `memory.update` | Revise a finding, decision or handoff |
+| `memory.update` | Revise a finding, decision or handoff, or close a handoff with `closed` |
 | `documents.create`, `documents.update` | Write shared Markdown documents |
 | `canvases.list`, `canvases.read`, `canvases.create`, `canvases.apply` | Read and edit shared canvases by element |
 | `artifacts.list`, `artifacts.get` | Read the details of artifacts |

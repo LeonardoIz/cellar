@@ -349,7 +349,7 @@ func (a *Artifacts) Revisions(ctx context.Context, actor Principal, projectRef, 
 // History returns every artifact revision in a project, newest first, in the order of
 // Service.History so the two can be merged by created_at. Owner only.
 // shortcut: no pagination, like Service.History.
-func (a *Artifacts) History(ctx context.Context, actor Principal, projectRef string) ([]Artifact, error) {
+func (a *Artifacts) History(ctx context.Context, actor Principal, projectRef, before string, limit int) ([]Artifact, error) {
 	if !actor.IsOwner() {
 		return nil, ErrForbidden
 	}
@@ -357,7 +357,11 @@ func (a *Artifacts) History(ctx context.Context, actor Principal, projectRef str
 	if err != nil {
 		return nil, err
 	}
-	return a.scanArtifacts(ctx, `WHERE x.project_id = ? ORDER BY r.created_at DESC, x.id DESC, r.revision DESC`, p.ID)
+	bounds, err := historyBounds(before, limit)
+	if err != nil {
+		return nil, err
+	}
+	return a.scanArtifacts(ctx, `WHERE x.project_id = ?`+historyPage("x.id"), append([]any{p.ID}, bounds...)...)
 }
 
 // AttachmentPrefix starts every Markdown attachment reference.

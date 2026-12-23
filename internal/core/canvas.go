@@ -477,14 +477,11 @@ func hasImage(ctx context.Context, tx *sql.Tx, objectID, artifactID string, revi
 	return ok, err
 }
 
-// textFields returns fields without the canvas, for indexing and context.
+// textFields returns fields without the canvas and the status, for indexing and context.
 func textFields(fields map[string]string) map[string]string {
-	if _, ok := fields[FieldCanvas]; !ok {
-		return fields
-	}
-	out := make(map[string]string, len(fields)-1)
+	out := make(map[string]string, len(fields))
 	for k, v := range fields {
-		if k != FieldCanvas {
+		if k != FieldCanvas && k != FieldStatus {
 			out[k] = v
 		}
 	}

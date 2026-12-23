@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -475,18 +476,60 @@ func (a *api) getProject(w http.ResponseWriter, r *http.Request, p core.Principa
 }
 
 func (a *api) history(w http.ResponseWriter, r *http.Request, p core.Principal) {
-	changes, err := a.svc.History(r.Context(), p, r.PathValue("project"))
-	a.respond(w, r, http.StatusOK, map[string]any{"changes": changes}, err)
+	before, limit, ok := historyQuery(w, r)
+	if !ok {
+		return
+	}
+	list, err := a.svc.History(r.Context(), p, r.PathValue("project"), before, limit+1)
+	out := map[string]any{"changes": list}
+	if len(list) > limit {
+		last := list[limit-1]
+		out["changes"], out["next_before"] = list[:limit], core.HistoryCursor(last.CreatedAt, last.ObjectID, last.Revision)
+	}
+	a.respond(w, r, http.StatusOK, out, err)
+}
+
+// historyQuery reads the page of a history: 100 revisions unless limit says otherwise.
+func historyQuery(w http.ResponseWriter, r *http.Request) (string, int, bool) {
+	q, ok := strictQuery(w, r, "before", "limit")
+	if !ok {
+		return "", 0, false
+	}
+	limit := 100
+	if q.Has("limit") {
+		if limit, ok = pageLimit(w, q.Get("limit"), 500); !ok {
+			return "", 0, false
+		}
+	}
+	return q.Get("before"), limit, true
+}
+
+func pageLimit(w http.ResponseWriter, v string, most int) (int, bool) {
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > most {
+		writeError(w, http.StatusBadRequest, "invalid", fmt.Sprintf("limit must be 1 to %d", most))
+		return 0, false
+	}
+	return n, true
 }
 
 func (a *api) listObjects(w http.ResponseWriter, r *http.Request, p core.Principal) {
 	q := r.URL.Query()
-	list := a.svc.ListObjects
-	if q.Get("excerpt") == "true" {
-		list = a.svc.ListObjectsWithExcerpts
+	opt := core.ListOptions{Type: q.Get("type"), IncludeRemoved: q.Get("include_removed") == "true", Excerpts: q.Get("excerpt") == "true", After: q.Get("after")}
+	limit := 0
+	if q.Has("limit") {
+		var ok bool
+		if limit, ok = pageLimit(w, q.Get("limit"), 500); !ok {
+			return
+		}
+		opt.Limit = limit + 1 // one more tells whether another page exists
 	}
-	objects, err := list(r.Context(), p, r.PathValue("project"), q.Get("type"), q.Get("include_removed") == "true")
-	a.respond(w, r, http.StatusOK, map[string]any{"objects": objects}, err)
+	list, err := a.svc.ListObjectsPage(r.Context(), p, r.PathValue("project"), opt)
+	out := map[string]any{"objects": list}
+	if limit > 0 && len(list) > limit {
+		out["objects"], out["next_after"] = list[:limit], list[limit-1].ObjectID
+	}
+	a.respond(w, r, http.StatusOK, out, err)
 }
 
 func (a *api) createObject(w http.ResponseWriter, r *http.Request, p core.Principal) {

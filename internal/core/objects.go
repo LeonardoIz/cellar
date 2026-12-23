@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -32,9 +33,19 @@ var objectFields = map[string][]string{
 	TypeNote:     {FieldCanvas},
 	TypeFinding:  nil,
 	TypeDecision: nil,
-	TypeHandoff:  {"progress", "next_action"},
+	TypeHandoff:  {"progress", "next_action", FieldStatus},
 	TypeSkill:    {FieldDescription},
 }
+
+// FieldStatus of a handoff is StatusDone once its work is finished, and absent while it is
+// open. Context leaves out finished handoffs.
+const (
+	FieldStatus = "status"
+	StatusDone  = "done"
+)
+
+// closedColumn is true for the current state r of a finished handoff o.
+const closedColumn = `(o.type = 'handoff' AND coalesce(json_extract(r.fields, '$.status'), '') = 'done')`
 
 const (
 	maxObjectBody  = 256 << 10
@@ -115,6 +126,8 @@ type Change struct {
 	CreatedAt time.Time `json:"created_at"`
 	// Description says when to use a skill; other types have none.
 	Description string `json:"description,omitempty"`
+	// Closed marks a finished handoff.
+	Closed bool `json:"closed,omitempty"`
 	// Excerpt is a short plain-text line from a current, non-removed entry, set only by
 	// ListObjectsWithExcerpts.
 	Excerpt string `json:"excerpt,omitempty"`
@@ -496,6 +509,9 @@ func validDraft(d Draft) error {
 			}
 			continue
 		}
+		if k == FieldStatus && v != StatusDone {
+			return fmt.Errorf("%w: the status of a handoff is %q or absent", ErrInvalid, StatusDone)
+		}
 		if utf8.RuneCountInString(v) > maxFieldRunes || !utf8.ValidString(v) {
 			return fmt.Errorf("%w: field %q must be valid UTF-8 of at most %d characters", ErrInvalid, k, maxFieldRunes)
 		}
@@ -584,7 +600,7 @@ func (s *Service) ReadSection(ctx context.Context, actor Principal, projectRef, 
 
 const (
 	changeColumns = `SELECT o.id, o.type, r.revision, CASE WHEN r.action = 'update' AND r.removed THEN 'delete' ELSE r.action END, coalesce(r.undoes, 0), r.removed, ` + formatColumn + `, r.title, r.created_at, a.id, a.name, a.kind,
-		CASE WHEN o.type = 'skill' THEN coalesce(json_extract(r.fields, '$.description'), '') ELSE '' END`
+		CASE WHEN o.type = 'skill' THEN coalesce(json_extract(r.fields, '$.description'), '') ELSE '' END, ` + closedColumn
 	changeFrom = `
 	FROM objects o JOIN revisions r ON r.object_id = o.id JOIN principals a ON a.id = r.author_id `
 	changeSelect = changeColumns + changeFrom
@@ -597,29 +613,46 @@ const (
 // ListObjects returns the current revision of each object in a project, optionally of
 // one type. Removed objects are left out unless includeRemoved is set.
 func (s *Service) ListObjects(ctx context.Context, actor Principal, projectRef, typ string, includeRemoved bool) ([]Change, error) {
-	return s.listObjects(ctx, actor, projectRef, typ, includeRemoved, false)
+	return s.ListObjectsPage(ctx, actor, projectRef, ListOptions{Type: typ, IncludeRemoved: includeRemoved})
 }
 
 // ListObjectsWithExcerpts is ListObjects with a short plain-text Excerpt on each entry
 // that is not removed, read in the same single query.
 func (s *Service) ListObjectsWithExcerpts(ctx context.Context, actor Principal, projectRef, typ string, includeRemoved bool) ([]Change, error) {
-	return s.listObjects(ctx, actor, projectRef, typ, includeRemoved, true)
+	return s.ListObjectsPage(ctx, actor, projectRef, ListOptions{Type: typ, IncludeRemoved: includeRemoved, Excerpts: true})
 }
 
-func (s *Service) listObjects(ctx context.Context, actor Principal, projectRef, typ string, includeRemoved, excerpts bool) ([]Change, error) {
-	if _, ok := objectFields[typ]; typ != "" && !ok {
-		return nil, fmt.Errorf("%w: unknown type %q", ErrInvalid, typ)
+// ListOptions narrows ListObjectsPage. The zero value lists every current object.
+type ListOptions struct {
+	Type           string // one type; empty lists all
+	Format         string // FormatMarkdown or FormatCanvas; empty lists both
+	IncludeRemoved bool
+	Excerpts       bool
+	After          string // only objects with a higher ID, which is the order of the list
+	Limit          int    // 0 lists all
+}
+
+// ListObjectsPage is ListObjects with every option.
+func (s *Service) ListObjectsPage(ctx context.Context, actor Principal, projectRef string, opt ListOptions) ([]Change, error) {
+	if _, ok := objectFields[opt.Type]; opt.Type != "" && !ok {
+		return nil, fmt.Errorf("%w: unknown type %q", ErrInvalid, opt.Type)
+	}
+	if opt.Limit < 0 {
+		return nil, fmt.Errorf("%w: limit must not be negative", ErrInvalid)
+	}
+	if opt.Limit == 0 {
+		opt.Limit = -1 // no limit in SQLite
 	}
 	p, err := s.GetProject(ctx, actor, projectRef)
 	if err != nil {
 		return nil, err
 	}
-	cols, args := changeColumns, []any{p.ID, actor.Kind, typ, typ, includeRemoved}
-	if excerpts {
+	cols, args := changeColumns, []any{p.ID, actor.Kind, opt.Type, opt.Type, opt.Format, opt.Format, opt.IncludeRemoved, opt.After, opt.Limit}
+	if opt.Excerpts {
 		cols, args = cols+excerptColumns, append([]any{actor.Kind}, args...)
 	}
-	return s.scanChanges(ctx, excerpts, cols+changeFrom+`WHERE r.revision = o.current_revision AND o.project_id = ? AND `+noteFilter+`
-		AND (? = '' OR o.type = ?) AND (? OR r.removed = 0) ORDER BY o.id`, args...)
+	return s.scanChanges(ctx, opt.Excerpts, cols+changeFrom+`WHERE r.revision = o.current_revision AND o.project_id = ? AND `+noteFilter+`
+		AND (? = '' OR o.type = ?) AND (? = '' OR `+formatColumn+` = ?) AND (? OR r.removed = 0) AND o.id > ? ORDER BY o.id LIMIT ?`, args...)
 }
 
 // ListRevisions returns every revision of an object, oldest first.
@@ -661,9 +694,42 @@ func (s *Service) RevisionsBefore(ctx context.Context, actor Principal, projectR
 		ORDER BY r.revision DESC LIMIT ?`, objectID, p.ID, actor.Kind, latest, limit)
 }
 
-// History returns every revision in a project, newest first. Owner only.
-// shortcut: no pagination, add a cursor once projects hold thousands of revisions.
-func (s *Service) History(ctx context.Context, actor Principal, projectRef string) ([]Change, error) {
+// HistoryCursor names a place in History, or in Artifacts.History, for its before.
+func HistoryCursor(at time.Time, id string, revision int) string {
+	return fmt.Sprintf("%s_%s_%d", formatTime(at), id, revision)
+}
+
+// historyBounds returns the arguments of historyPage for a cursor, empty for the start, and
+// a limit, 0 for none.
+func historyBounds(before string, limit int) ([]any, error) {
+	if limit < 0 {
+		return nil, fmt.Errorf("%w: limit must not be negative", ErrInvalid)
+	}
+	if limit == 0 {
+		limit = -1 // no limit in SQLite
+	}
+	if before == "" {
+		return []any{true, "", "", 0, limit}, nil
+	}
+	parts := strings.Split(before, "_")
+	if len(parts) == 3 {
+		_, terr := parseTime(parts[0])
+		rev, rerr := strconv.Atoi(parts[2])
+		if terr == nil && rerr == nil {
+			return []any{false, parts[0], parts[1], rev, limit}, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: before must come from a previous page", ErrInvalid)
+}
+
+// historyPage ends a query over revisions r of the entries with this ID column.
+func historyPage(id string) string {
+	return ` AND (? OR (r.created_at, ` + id + `, r.revision) < (?, ?, ?)) ORDER BY r.created_at DESC, ` + id + ` DESC, r.revision DESC LIMIT ?`
+}
+
+// History returns the revisions in a project, newest first, at most limit (0 for all) and
+// only those after the place that before names, if set. Owner only.
+func (s *Service) History(ctx context.Context, actor Principal, projectRef, before string, limit int) ([]Change, error) {
 	if !actor.IsOwner() {
 		return nil, ErrForbidden
 	}
@@ -671,7 +737,11 @@ func (s *Service) History(ctx context.Context, actor Principal, projectRef strin
 	if err != nil {
 		return nil, err
 	}
-	return s.changes(ctx, changeSelect+`WHERE o.project_id = ? AND o.purged_at IS NULL ORDER BY r.created_at DESC, o.id DESC, r.revision DESC`, p.ID)
+	bounds, err := historyBounds(before, limit)
+	if err != nil {
+		return nil, err
+	}
+	return s.changes(ctx, changeSelect+`WHERE o.project_id = ? AND o.purged_at IS NULL`+historyPage("o.id"), append([]any{p.ID}, bounds...)...)
 }
 
 func (s *Service) changes(ctx context.Context, query string, args ...any) ([]Change, error) {
@@ -690,7 +760,7 @@ func (s *Service) scanChanges(ctx context.Context, excerpts bool, query string, 
 		var c Change
 		var created, body, next string
 		dest := []any{&c.ObjectID, &c.Type, &c.Revision, &c.Action, &c.Undoes, &c.Removed, &c.Format, &c.Title, &created,
-			&c.Author.ID, &c.Author.Name, &c.Author.Kind, &c.Description}
+			&c.Author.ID, &c.Author.Name, &c.Author.Kind, &c.Description, &c.Closed}
 		if excerpts {
 			dest = append(dest, &body, &next, &c.CitedBy)
 		}

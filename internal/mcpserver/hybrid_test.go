@@ -73,7 +73,7 @@ func TestHybridRetrievalMCP(t *testing.T) {
 	modes := func(m []string) string { return strings.Join(m, ",") }
 
 	// Disabled: the payload is the offline one and nothing reaches the provider.
-	if res := search(a, "sea level tide"); modes(res.SearchModes) != "fts5" || len(res.Results) != 0 {
+	if res := search(a, "sea level tide"); modes(res.SearchModes) != "fts5" || len(res.Results) != 1 || !res.Partial {
 		t.Fatalf("disabled search: %+v", res)
 	}
 	ok(t, a, "context", map[string]any{"project": hs, "task": "rising water"}, nil)

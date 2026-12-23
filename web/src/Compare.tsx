@@ -99,7 +99,7 @@ export function referenceDiff(a: Reference[] | null, b: Reference[] | null) {
   return diff(lines(a), lines(b), true);
 }
 
-const FIELD: Record<string, string> = { progress: "Progress", next_action: "Next action", description: "When to use it" };
+const FIELD: Record<string, string> = { progress: "Progress", next_action: "Next action", status: "Status", description: "When to use it" };
 
 type Props = { api: Api; projectId: string; selected: CellarObject };
 

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -441,6 +442,11 @@ func TestArtifactLibraryREST(t *testing.T) {
 		}
 	}
 	e.expect(403, "GET", "/api/v1/projects/harbor/history/artifacts", client, nil)
+	page := e.expect(200, "GET", "/api/v1/projects/harbor/history/artifacts?limit=3", owner, nil).body
+	rest := e.expect(200, "GET", "/api/v1/projects/harbor/history/artifacts?before="+page["next_before"].(string), owner, nil).body
+	if joined := append(page["revisions"].([]any), rest["revisions"].([]any)...); rest["next_before"] != nil || !reflect.DeepEqual(joined, hist) {
+		t.Fatalf("pages %v, %v", page, rest)
+	}
 
 	content := func(id, q string) map[string]any {
 		r := e.expect(200, "GET", arts+"/"+id+"/content"+q, owner, nil)

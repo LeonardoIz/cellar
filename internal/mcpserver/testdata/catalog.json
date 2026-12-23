@@ -12,12 +12,12 @@
     "name": "findings.record"
    },
    {
-    "description": "Leave a handoff for the next agent: objective, progress, next action and pinned references. Returns the stored object at revision 1.",
+    "description": "Leave a handoff for the next agent: objective, progress, next action and pinned references. Close it with memory.update once its work is done. Returns the stored object at revision 1.",
     "effects": "write",
     "name": "handoffs.record"
    },
    {
-    "description": "List a project's current objects (documents, findings, decisions, handoffs) with ID, type, revision, title and author, to find IDs for read and references.",
+    "description": "List a project's current objects (documents, findings, decisions, handoffs) with ID, type, revision, title and author, in pages, to find IDs for read and references. closed marks a finished handoff.",
     "effects": "read",
     "name": "objects.list"
    },
@@ -259,6 +259,14 @@
   "canvases.list": {
    "additionalProperties": false,
    "properties": {
+    "after": {
+     "description": "canvas ID to continue after; pass next_after from the previous page",
+     "type": "string"
+    },
+    "limit": {
+     "description": "1 to 200, default 50",
+     "type": "integer"
+    },
     "project": {
      "description": "project slug or ID",
      "type": "string"
@@ -449,6 +457,13 @@
      "type": [
       "null",
       "string"
+     ]
+    },
+    "closed": {
+     "description": "handoffs only: true once its work is done, so context leaves it out; false opens it again; absent keeps it",
+     "type": [
+      "null",
+      "boolean"
      ]
     },
     "expected_revision": {
@@ -642,6 +657,13 @@
       "string"
      ]
     },
+    "closed": {
+     "description": "handoffs only: true once its work is done, so context leaves it out; false opens it again; absent keeps it",
+     "type": [
+      "null",
+      "boolean"
+     ]
+    },
     "expected_revision": {
      "description": "the current revision you read; a stale value fails with conflict and the current_revision",
      "type": "integer"
@@ -715,6 +737,14 @@
   "objects.list": {
    "additionalProperties": false,
    "properties": {
+    "after": {
+     "description": "object ID to continue after; pass next_after from the previous page",
+     "type": "string"
+    },
+    "limit": {
+     "description": "1 to 200, default 50",
+     "type": "integer"
+    },
     "project": {
      "description": "project slug or ID",
      "type": "string"
@@ -873,7 +903,7 @@
     "openWorldHint": true,
     "readOnlyHint": true
    },
-   "description": "Search current project objects, best first. If enabled by the owner, an embedding provider receives the query. Returns {results, search_modes} with fts5 and any semantic contribution.",
+   "description": "Search current project objects, best first. If enabled by the owner, an embedding provider receives the query. Returns {results, search_modes} with fts5 and any semantic contribution. partial means nothing has every word, only some.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {

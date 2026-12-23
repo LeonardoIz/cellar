@@ -66,8 +66,9 @@ export function Home({ api, projects, refresh, links, firstUse }: Props) {
       meta={<><span title={where(n)}>{where(n)}</span><When at={n.updated_at} /></>}
     />
   );
-  // The latest handoff of each project: where the owner or an agent left off.
-  const handoffs = nodes.filter((n, i) => n.type === "handoff" && nodes.findIndex((x) => x.type === "handoff" && x.project_id === n.project_id) === i).slice(0, RESUME);
+  // The latest open handoff of each project: where the owner or an agent left off.
+  const open = nodes.filter((n) => n.type === "handoff" && !n.closed);
+  const handoffs = open.filter((n, i) => open.findIndex((x) => x.project_id === n.project_id) === i).slice(0, RESUME);
   const recent = nodes.filter((n) => !handoffs.includes(n)).slice(0, RECENT);
 
   return (

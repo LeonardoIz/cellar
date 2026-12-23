@@ -240,7 +240,7 @@ func quote(v any) string {
 
 func markdown(o core.Object, files, byName map[string]string) string {
 	head := header{{"title", o.Title}, {"type", o.Type}, {"id", o.ID}, {"revision", o.Revision}, {"author", o.Author.Name}, {"updated", o.CreatedAt.Format(timeLayout)}}
-	for _, k := range []string{core.FieldDescription, "progress", "next_action"} {
+	for _, k := range []string{core.FieldDescription, "progress", "next_action", core.FieldStatus} {
 		if v := o.Fields[k]; v != "" {
 			head = append(head, field{k, v})
 		}

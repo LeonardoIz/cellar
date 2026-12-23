@@ -162,7 +162,7 @@ func TestGlobalStaysOutOfProjects(t *testing.T) {
 	p := f.project(t, "alpha")
 	must(f.svc.CreateObject(f.ctx, f.owner, p.ID, "", Draft{Type: TypeDocument, Title: "Local", Body: "harbor"}))
 	g := must(f.svc.CreateGlobal(f.ctx, f.owner, "", GlobalDraft{Kind: GlobalContext, Title: "Zephyr instructions", Body: "zephyr harbor"}))
-	for _, c := range must(f.svc.History(f.ctx, f.owner, p.ID)) {
+	for _, c := range must(f.svc.History(f.ctx, f.owner, p.ID, "", 0)) {
 		if c.ObjectID == g.ID {
 			t.Fatal("global entry in project history")
 		}

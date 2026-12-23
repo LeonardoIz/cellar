@@ -258,7 +258,7 @@ func TestHandoffWorkflow(t *testing.T) {
 	if handoff.Fields["next_action"] != "Request quote from Brightwater Marine" || handoff.Type != core.TypeHandoff {
 		t.Fatalf("handoff %+v", handoff)
 	}
-	history := must(e.svc.History(ctx, e.owner, hs))
+	history := must(e.svc.History(ctx, e.owner, hs, "", 0))
 	if len(history) != 5 || history[0].Author.Name != "Client A" {
 		t.Fatalf("owner history %+v", history)
 	}
@@ -358,7 +358,7 @@ func TestHandoffWorkflow(t *testing.T) {
 		}
 	}
 	ok(t, b, "search", map[string]any{"project": hs, "query": "G-7"}, nil)
-	if h := must(e.svc.History(ctx, e.owner, hs)); len(h) != 6 {
+	if h := must(e.svc.History(ctx, e.owner, hs, "", 0)); len(h) != 6 {
 		t.Fatalf("history after revocation has %d changes", len(h))
 	}
 }
