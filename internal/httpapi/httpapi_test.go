@@ -19,6 +19,7 @@ import (
 	"github.com/LeonardoIz/cellar/internal/delivery"
 	"github.com/LeonardoIz/cellar/internal/embeddings"
 	"github.com/LeonardoIz/cellar/internal/live"
+	"github.com/LeonardoIz/cellar/internal/mcpserver"
 	"github.com/LeonardoIz/cellar/internal/semantic"
 	"github.com/LeonardoIz/cellar/internal/store"
 	"github.com/LeonardoIz/cellar/internal/webauth"
@@ -34,6 +35,7 @@ type env struct {
 	// embedder is the only profile, "fake", of the semantic catalog. It never leaves the process.
 	embedder *fakeEmbedder
 	sem      *semantic.Manager
+	svc      *core.Service
 	// seen records every REST exchange checked against the OpenAPI contract.
 	seen sync.Map
 }
@@ -49,6 +51,7 @@ func start(t *testing.T, dir string, artifactOrigin ...string) *env {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	e := &env{t: t, dir: dir, db: db}
 	svc := core.New(db)
+	e.svc = svc
 	arts := newArtifacts(t, svc, testArtifactLimit)
 	if len(artifactOrigin) > 0 {
 		e.grants = newDelivery(t, arts, artifactOrigin[0])
@@ -63,6 +66,7 @@ func start(t *testing.T, dir string, artifactOrigin ...string) *env {
 func (e *env) stop() {
 	e.srv.Close()
 	e.sem.Close()
+	e.svc.Close()
 	e.db.Close()
 }
 
@@ -135,6 +139,36 @@ func TestHealth(t *testing.T) {
 	r := e.expect(200, "GET", "/health", "", nil)
 	if r.body["status"] != "ok" {
 		t.Fatalf("health = %v", r.body)
+	}
+}
+
+// Only the owner reads the version and when each client was last used.
+func TestLastUsedAndVersion(t *testing.T) {
+	e := start(t, t.TempDir())
+	owner := e.bootstrap()
+	c := e.expect(201, "POST", "/api/v1/clients", owner, map[string]string{"name": "Client A", "access": "full"}).body
+	token := c["token"].(string)
+	listed := func() map[string]any {
+		return e.expect(200, "GET", "/api/v1/clients", owner, nil).body["clients"].([]any)[0].(map[string]any)
+	}
+	if got, ok := listed()["last_used_at"]; ok {
+		t.Fatalf("before any use: %v", got)
+	}
+	if me := e.expect(200, "GET", "/api/v1/me", token, nil).body; me["version"] != nil || me["last_used_at"] != nil {
+		t.Fatalf("client me = %v", me)
+	}
+	e.svc.Close() // waits for the write
+	if got := listed()["last_used_at"]; got == nil {
+		t.Fatal("no use recorded")
+	}
+	e.expect(403, "GET", "/api/v1/clients", token, nil)
+	if me := e.expect(200, "GET", "/api/v1/me", owner, nil).body; me["version"] != mcpserver.Version {
+		t.Fatalf("owner me = %v", me)
+	}
+	for _, path := range []string{"/health", "/api/v1/auth"} {
+		if body := e.expect(200, "GET", path, "", nil).body; strings.Contains(fmt.Sprint(body), mcpserver.Version) {
+			t.Fatalf("%s reveals the version: %v", path, body)
+		}
 	}
 }
 

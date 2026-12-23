@@ -182,11 +182,15 @@ func (s *Service) AuthenticateMCP(ctx context.Context, token string) (Principal,
 	if !strings.HasPrefix(token, accessPrefix) {
 		return s.Authenticate(ctx, token)
 	}
-	p, err := s.scanPrincipal(s.db.Read.QueryRowContext(ctx, `SELECT p.id, p.kind, p.name, p.access, p.created_at, p.revoked_at
+	var used sql.NullString
+	p, err := s.scanPrincipal(s.db.Read.QueryRowContext(ctx, `SELECT p.id, p.kind, p.name, p.access, p.created_at, p.revoked_at, p.last_used_at
 		FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id JOIN principals p ON p.id = g.principal_id
-		WHERE t.hash = ? AND t.kind = 'access' AND t.expires_at > ? AND p.revoked_at IS NULL`, hashToken(token), s.timestamp()))
+		WHERE t.hash = ? AND t.kind = 'access' AND t.expires_at > ? AND p.revoked_at IS NULL`, hashToken(token), s.timestamp()), &used)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Principal{}, ErrUnauthenticated
+	}
+	if err == nil {
+		s.noteUse(p, used)
 	}
 	return p, err
 }

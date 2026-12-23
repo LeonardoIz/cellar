@@ -43,7 +43,7 @@ Drafts live only in the open page. Leaving one asks first.
 
 ## Connections and access
 
-**Settings**, **Account** lists the connected agents. Each has one level of access for every project, including future ones. A change applies from its next request.
+**Settings**, **Account** lists the connected agents. Each has one level of access for every project, including future ones. A change applies from its next request. Each also shows when it was last used, within a few minutes, counted from version 0.4.0 on.
 
 | Access | Projects | Global |
 | --- | --- | --- |

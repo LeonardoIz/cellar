@@ -77,7 +77,7 @@ func setupCatalog(t *testing.T, maxBytes int64, withDelivery bool, catalog map[s
 	}
 	e.srv.Config.Handler = httpapi.Handler(svc, arts, grants, db, live.New(svc, log), webauth.New(cfg, svc, log), e.sem, log)
 	e.srv.Start()
-	t.Cleanup(func() { e.srv.Close(); e.sem.Close(); db.Close() })
+	t.Cleanup(func() { e.srv.Close(); e.sem.Close(); svc.Close(); db.Close() })
 	ownerToken := must(svc.BootstrapOwner(ctx, false))
 	e.owner = must(svc.Authenticate(ctx, ownerToken))
 	e.tokens["owner"] = ownerToken

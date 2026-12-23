@@ -448,6 +448,7 @@ func serve(ctx context.Context, addr, dir string, maxBytes int64, signInCfg *web
 		return err
 	}
 	svc := core.New(db)
+	defer svc.Close()
 	// The manager closes before the database: deferred calls run in reverse order.
 	sem, err := semantic.NewManager(svc, nil)
 	if err != nil {

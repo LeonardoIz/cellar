@@ -25,7 +25,8 @@ let delays: Record<string, number>; // path prefix (or "METHOD path" prefix) →
 let idem: Record<string, unknown>; // Idempotency-Key → stored result, as on the server
 let dropNext: boolean; // apply the next write but lose its response, like a dropped connection
 let gates: Record<string, Promise<void>>; // "METHOD path" prefix → response held until the test resolves it
-let clients: { id: string; kind: string; name: string; access: string; created_at: string; revoked_at?: string }[];
+let version: string;
+let clients: { id: string; kind: string; name: string; access: string; created_at: string; revoked_at?: string; last_used_at?: string }[];
 // The server's OIDC side. status: a promise holds GET /auth until it settles; "fail" drops it. session: the HttpOnly
 // cookie the browser would attach; the script never sees it. logout: a gate or a failure for POST /auth/logout.
 let oidc: { enabled: boolean; password?: boolean; mcp?: boolean; session: boolean; status?: Promise<void> | "fail" | Response; logout?: Promise<void> | Response };
@@ -150,6 +151,7 @@ function seed() {
     p2: { pier: { id: "pier", type: "finding", revs: [rev(1, "Pier 4 pilings show scour", { created_at: t(2), body: "Scour depth 30 cm at pier 4." })] } },
   };
   projects = [project, { id: "p2", slug: "pier-repairs", name: "Pier repairs" }];
+  version = "";
   clients = [
     { ...clientA, access: "projects", created_at: t(0) },
     { id: "u-old", kind: "client", name: "Old laptop", access: "projects", created_at: t(0), revoked_at: t(1) },
@@ -210,7 +212,7 @@ async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
   const byCookie = !("Authorization" in headers) && init.credentials === "same-origin" && oidc.session;
   const who = token === "owner-token" ? owner : token === "client-token" ? clientA : byCookie ? owner : null;
   if (!who) return json(401, { error: { code: "unauthenticated", message: "invalid or revoked token" } });
-  if (path === "/me") return json(200, { ...who, ...(preferences ? { preferences } : {}) });
+  if (path === "/me") return json(200, { ...who, ...(preferences ? { preferences } : {}), ...(version && { version }) });
   if (path === "/download") return new Response("PK", { headers: { "Content-Type": "application/zip" } });
   if (path === "/me/preferences") return json(200, (preferences = body as typeof preferences));
   const key = headers["Idempotency-Key"];
@@ -2647,6 +2649,27 @@ test("one choice sets a client's access everywhere, and a failure puts the previ
   await user.selectOptions(select, "full");
   await waitFor(() => expect(screen.queryByRole("combobox", { name: "Access of Client A" })).toBeNull());
   expect(clients[0].access).toBe("read");
+});
+
+test("shows when each connection was last used", async () => {
+  clients.push({ id: "u-b", kind: "client", name: "Client B", access: "read", created_at: t(0), last_used_at: t(30) });
+  const user = await openClients();
+  await within(await screen.findByRole("list", { name: "Clients" })).findByText("Client B");
+  const used = row(clientList(), "Client B");
+  expect(used.textContent).toContain("Last used ");
+  expect(used.querySelector(`time[datetime="${t(30)}"]`)).toBeTruthy();
+  expect(row(clientList(), "Client A").textContent).toContain("No use recorded");
+  const old = row(await revokedList(user), "Old laptop"); // as an import leaves them
+  expect(old.textContent).not.toMatch(/Last used|No use recorded/);
+});
+
+test("Settings shows the installed version with its release notes", async () => {
+  version = "9.8.7";
+  const user = await signIn();
+  await openSettings(user, "Account");
+  const link = screen.getByRole("link", { name: "Cellar 9.8.7" });
+  expect(link.getAttribute("href")).toBe("https://github.com/LeonardoIz/cellar/releases/tag/v9.8.7");
+  expect([link.getAttribute("target"), link.getAttribute("rel")]).toEqual(["_blank", "noreferrer"]);
 });
 
 test("revoking a client asks first, is permanent everywhere and keeps its attribution", async () => {

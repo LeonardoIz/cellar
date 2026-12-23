@@ -24,6 +24,7 @@ func setup(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { db.Close() })
 	f := &fixture{svc: New(db), ctx: ctx}
+	t.Cleanup(f.svc.Close) // before the database closes
 	token, err := f.svc.BootstrapOwner(ctx, false)
 	if err != nil {
 		t.Fatal(err)

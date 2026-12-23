@@ -2777,7 +2777,8 @@
           "name": {"type": "string"},
           "access": {"$ref": "#/components/schemas/ClientAccess", "description": "Present for clients."},
           "created_at": {"$ref": "#/components/schemas/Time"},
-          "revoked_at": {"$ref": "#/components/schemas/Time", "description": "Present once a client is revoked."}
+          "revoked_at": {"$ref": "#/components/schemas/Time", "description": "Present once a client is revoked."},
+          "last_used_at": {"$ref": "#/components/schemas/Time", "description": "When a client's credential was last accepted, within a few minutes. Only in the client list, and absent while no use is recorded."}
         }
       },
       "Me": {
@@ -2791,7 +2792,8 @@
           "access": {"$ref": "#/components/schemas/ClientAccess", "description": "Present for clients."},
           "created_at": {"$ref": "#/components/schemas/Time"},
           "revoked_at": {"$ref": "#/components/schemas/Time", "description": "Present once a client is revoked."},
-          "preferences": {"$ref": "#/components/schemas/Preferences", "description": "The owner's display choices. Absent for clients and until the first choice."}
+          "preferences": {"$ref": "#/components/schemas/Preferences", "description": "The owner's display choices. Absent for clients and until the first choice."},
+          "version": {"type": "string", "description": "The version of this server. Absent for clients."}
         }
       },
       "Preferences": {
