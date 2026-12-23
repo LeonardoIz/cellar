@@ -279,13 +279,15 @@ func (im *importer) run(slug string) error {
 			if err != nil {
 				return err
 			}
-			stored := r.Fields
+			stored := maps.Clone(r.Fields)
+			if id, ok := r.Fields[core.FieldReplacedBy]; ok {
+				stored[core.FieldReplacedBy] = im.objects[id] // one of the references, so it has a local ID
+			}
 			if raw, ok := r.Fields[core.FieldCanvas]; ok {
 				// A canvas names objects and artifacts by ID, which are local to each database.
 				if raw, err = core.RemapCanvas(raw, im.objects, im.artifacts); err != nil {
 					return fmt.Errorf("object %s revision %d: %w", w.o.ID, r.Revision, err)
 				}
-				stored = maps.Clone(r.Fields)
 				stored[core.FieldCanvas] = raw
 			}
 			fields, err := json.Marshal(stored)

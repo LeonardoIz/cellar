@@ -43,7 +43,7 @@ func TestWrite(t *testing.T) {
 		References: []core.RefInput{{ObjectID: doc.ID}}}))
 	gone := must(svc.CreateObject(ctx, owner, "tides", "", core.Draft{Type: core.TypeFinding, Title: "Gone"}))
 	must(svc.CreateProject(ctx, owner, "atlas", "Atlas"))
-	must(svc.CreateObject(ctx, owner, "atlas", "", core.Draft{Type: core.TypeFinding, Title: "Abroad",
+	must(svc.CreateObject(ctx, owner, "atlas", "", core.Draft{Type: core.TypeFinding, Title: "Abroad", Fields: map[string]string{core.FieldStatus: core.StatusHistorical},
 		References: []core.RefInput{{ObjectID: doc.ID}, {ObjectID: gone.ID}}}))
 	must(svc.CreateCanvas(ctx, owner, "tides", "", core.TypeDocument, "Board", core.Canvas{Version: 1, Elements: []core.CanvasElement{
 		{ID: "c", Kind: "card", Width: 10, Height: 10, ObjectID: doc.ID}, {ID: "d", Kind: "card", Width: 10, Height: 10, ObjectID: gone.ID},
@@ -78,6 +78,9 @@ func TestWrite(t *testing.T) {
 	}
 	if s := files["projects/atlas/findings/Abroad.md"]; !strings.Contains(s, "  - \"projects/tides/notes/Plan- A-B.md (r1)\"\n  - \"Tides: Gone (deleted) (r1)\"\n") {
 		t.Errorf("finding of another project:\n%s", s)
+	}
+	if s := files["projects/atlas/findings/Abroad.md"]; !strings.Contains(s, "status: \"historical\"\n") {
+		t.Errorf("historical finding:\n%s", s)
 	}
 	var c struct {
 		Nodes []node

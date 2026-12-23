@@ -2,6 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the API or the MCP operations.
 
+## 0.4.0 - Unreleased
+
+- Documents, canvases, notes, findings and decisions can be marked as historical, optionally naming the entry that replaces them. Agents no longer receive them as context, and they stay searchable and flagged. Over MCP, `memory.update` and `documents.update` accept `historical` and `replaced_by`; in the API, they are the fields `status` and `replaced_by`.
+- A bundle of a project with historical entries cannot be imported by 0.3.0 or earlier.
+
 ## 0.3.0 - 2026-12-23
 
 - Entries and canvas cards can cite entries of other projects. In a note, write `[[slug:Title]]`. References name the project, over MCP and in the API too, with `project_id`, `project` and `project_slug`.

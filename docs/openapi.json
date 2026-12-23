@@ -2442,6 +2442,7 @@
           "media_type": {"type": "string"},
           "title": {"type": "string"},
           "closed": {"type": "boolean", "description": "`true` for a finished handoff. Absent otherwise."},
+          "historical": {"type": "boolean", "description": "`true` for a superseded entry. Absent otherwise."},
           "revision": {"type": "integer", "minimum": 1, "description": "The current revision."},
           "updated_at": {"$ref": "#/components/schemas/Time"}
         }
@@ -2701,12 +2702,13 @@
       },
       "Fields": {
         "type": "object",
-        "description": "Type-specific fields. Handoffs accept `next_action` (required for a handoff) and `progress`, each at most 4,000 characters, and `status`. Skills accept only `description` (required for a skill). Documents and notes accept only `canvas`: the JSON of a `Canvas` as a string, at most 256 KiB. A canvas's body and references are derived from it and ignored on input, and an object never changes between Markdown and canvas.",
+        "description": "Type-specific fields. Handoffs accept `next_action` (required for a handoff) and `progress`, each at most 4,000 characters, and `status`. Documents, notes, findings and decisions accept `status` and `replaced_by`. Skills accept only `description` (required for a skill). A canvas is a document or note with `canvas`: the JSON of a `Canvas` as a string, at most 256 KiB, beside which only `status` and `replaced_by` are accepted. A canvas's body and references are derived from it and ignored on input, except the reference to its replacement, and an object never changes between Markdown and canvas. An update replaces every field.",
         "additionalProperties": false,
         "properties": {
           "progress": {"type": "string", "maxLength": 4000},
           "next_action": {"type": "string", "maxLength": 4000},
-          "status": {"type": "string", "enum": ["done"], "description": "`done` closes a handoff, so context leaves it out. Absent while it is open."},
+          "status": {"type": "string", "enum": ["done", "historical"], "description": "`done` closes a handoff and `historical` marks a superseded document, note, finding or decision. Context leaves out both. Absent otherwise."},
+          "replaced_by": {"$ref": "#/components/schemas/ID", "description": "Only with `status` `historical`: the entry that replaces this one. A new value is added to the references unless one already cites it. It is dropped when the entry is reopened or an edit removes that reference."},
           "description": {"type": "string", "maxLength": 1000, "description": "When to use a skill."},
           "canvas": {"type": "string", "maxLength": 262144, "description": "JSON of a `Canvas`, stored in canonical form."}
         }
@@ -2993,6 +2995,7 @@
           "created_at": {"$ref": "#/components/schemas/Time"},
           "description": {"type": "string", "description": "When to use a skill. Absent for other types."},
           "closed": {"type": "boolean", "description": "`true` for a finished handoff. Absent otherwise."},
+          "historical": {"type": "boolean", "description": "`true` for a superseded entry. Absent otherwise."},
           "excerpt": {"type": "string", "maxLength": 161, "description": "Only in object listings requested with `excerpt=true`, and never on a removed object. At most 160 characters of plain text plus a closing ellipsis when shortened."},
           "cited_by": {"type": "integer", "minimum": 1, "description": "As in `Object`. Only in object listings requested with `excerpt=true`."}
         }
@@ -3022,7 +3025,8 @@
           "revision": {"type": "integer", "minimum": 1, "description": "The current revision."},
           "snippet": {"type": "string", "description": "About 240 characters around the first match, or the start of the body. A result found only by semantic search shows the start of its matched passage."},
           "author": {"$ref": "#/components/schemas/Author"},
-          "created_at": {"$ref": "#/components/schemas/Time"}
+          "created_at": {"$ref": "#/components/schemas/Time"},
+          "historical": {"type": "boolean", "description": "`true` for a superseded entry. Absent otherwise."}
         }
       },
       "SearchResult": {

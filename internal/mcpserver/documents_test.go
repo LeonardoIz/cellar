@@ -302,6 +302,42 @@ func TestCanvasRelay(t *testing.T) {
 		}
 	}
 	fails(t, b, "execute", exec("memory.update", map[string]any{"project": pj, "object_id": finding.ID, "expected_revision": 2, "closed": true}), "invalid:")
+	// A superseded finding or document is marked, and later updates keep the mark.
+	mark := func(op, id string, rev int, args map[string]any) core.Object {
+		t.Helper()
+		args["project"], args["object_id"], args["expected_revision"] = pj, id, rev
+		ok(t, b, "execute", exec(op, args), nil)
+		return must(e.svc.GetObject(ctx, e.owner, pj, id, 0))
+	}
+	m := mark("memory.update", finding.ID, 2, map[string]any{"historical": true, "replaced_by": doc.ObjectID})
+	if m.Fields[core.FieldStatus] != core.StatusHistorical || m.Fields[core.FieldReplacedBy] != doc.ObjectID || len(m.References) != 1 {
+		t.Fatalf("marked %+v", m)
+	}
+	if m = mark("memory.update", finding.ID, 3, map[string]any{"body": "Old."}); m.Fields[core.FieldReplacedBy] != doc.ObjectID {
+		t.Fatalf("edit lost the mark %+v", m.Fields)
+	}
+	if m = mark("memory.update", finding.ID, 4, map[string]any{"references": []map[string]any{}}); m.Fields[core.FieldReplacedBy] != "" || m.Fields[core.FieldStatus] == "" {
+		t.Fatalf("references replaced %+v", m.Fields)
+	}
+	if m = mark("memory.update", finding.ID, 5, map[string]any{"historical": false}); len(m.Fields) != 0 {
+		t.Fatalf("current again %+v", m.Fields)
+	}
+	fails(t, b, "execute", exec("memory.update", map[string]any{"project": pj, "object_id": finding.ID, "expected_revision": 6, "replaced_by": doc.ObjectID}), "invalid:")
+	fails(t, b, "execute", exec("memory.update", map[string]any{"project": pj, "object_id": h.ID, "expected_revision": 5, "historical": true}), "invalid:")
+	old := must(e.svc.CreateCanvas(ctx, e.owner, pj, "", core.TypeDocument, "Old board", core.Canvas{Version: core.CanvasVersion, Elements: []core.CanvasElement{}}))
+	if m = mark("documents.update", old.ID, 1, map[string]any{"historical": true, "replaced_by": doc.ObjectID}); m.Fields[core.FieldReplacedBy] != doc.ObjectID {
+		t.Fatalf("marked canvas %+v", m.Fields)
+	}
+	ok(t, b, "execute", exec("canvases.apply", map[string]any{"project": pj, "object_id": old.ID, "expected_revision": 2, "title": "Old board"}), nil)
+	var read struct {
+		Historical bool
+		ReplacedBy string `json:"replaced_by"`
+	}
+	ok(t, b, "execute", exec("canvases.read", map[string]any{"project": pj, "object_id": old.ID}), &read)
+	if !read.Historical || read.ReplacedBy != doc.ObjectID {
+		t.Fatalf("canvas read %+v", read)
+	}
+
 	var objects struct {
 		Objects   []core.Change
 		NextAfter string `json:"next_after"`

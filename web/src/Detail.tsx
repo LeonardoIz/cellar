@@ -7,7 +7,7 @@ import { frontmatter, Markdown } from "./markdown";
 import { Attachment } from "./media";
 import { Modes, Outline, readingTime } from "./Prose";
 import type { SectionName } from "./ProjectPane";
-import { linked } from "./References";
+import { linked, ReplacementPicker } from "./References";
 import { dateTimeFormat, describe, Loaded, message, NOUN, TypeTag, useLoad, useRefresh, WhenToUse } from "./ui";
 
 // back: where the Back link returns, when this entry was opened from another entry's reference.
@@ -85,7 +85,7 @@ export function Detail({ api, projectId, selection, onSelect, onFollow, onChange
 
           {x.revision < x.current_revision && (
             <div className="note row spread">
-              <p>Historical revision. The current revision is r{x.current_revision}.</p>
+              <p>Earlier revision. The current revision is r{x.current_revision}.</p>
               <button className="secondary small" aria-expanded={comparing} aria-controls={comparing ? "compare" : undefined} onClick={() => setComparing(!comparing)}>
                 {comparing ? "Hide comparison" : "Compare revisions"}
               </button>
@@ -118,6 +118,15 @@ export function Detail({ api, projectId, selection, onSelect, onFollow, onChange
           )}
 
           {!comparing && x.type === "skill" && !x.removed && <WhenToUse text={x.fields?.description} />}
+          {!comparing && x.type !== "handoff" && x.type !== "skill" && !x.removed && (x.revision === x.current_revision || x.fields?.status === "historical") && (
+            <Superseded
+              api={api}
+              projectId={projectId}
+              x={x}
+              onSaved={(n) => (revs.reload(), onChanged(), show(n))}
+              onFollow={(to) => onFollow(to, x.title)}
+            />
+          )}
 
           {!comparing && x.format === "canvas" && <CanvasView api={api} projectId={projectId} obj={x} />}
           {/* A canvas body is plain text derived from its elements: shown as is, never as Markdown and never its JSON. */}
@@ -230,16 +239,17 @@ function InTrash({ api, id, onRestored }: { api: Api; id: string; onRestored: ()
 
 type UndoProps = Omit<Props, "selection" | "onEdit" | "refresh" | "onSelect" | "onFollow" | "onDeleted"> & { objectId: string; revs: ReturnType<typeof useLoad<Change[]>>; onSelect: (revision: number) => void };
 
-// Marks a handoff as done or opens it again: a new revision that changes nothing else.
-function Finish({ api, projectId, x, onSaved }: { api: Api; projectId: string; x: CellarObject; onSaved: (revision: number) => void }) {
+type MarkProps = { api: Api; projectId: string; x: CellarObject; onSaved: (revision: number) => void };
+
+// Saves a new revision that changes only the fields.
+function useSaveFields({ api, projectId, x, onSaved }: MarkProps, key: string) {
   const [state, setState] = useState({ busy: false, error: "" });
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
     return () => void (mounted.current = false);
   }, []);
-  const { status, ...fields } = x.fields ?? {};
-  async function save() {
+  async function save(fields: Record<string, string>) {
     setState({ busy: true, error: "" });
     try {
       const res = await api<CellarObject>(o(projectId, x.id, "/revisions"), {
@@ -248,10 +258,10 @@ function Finish({ api, projectId, x, onSaved }: { api: Api; projectId: string; x
           expected_revision: x.revision,
           title: x.title,
           body: x.body,
-          fields: status === "done" ? fields : { ...fields, status: "done" },
+          fields,
           references: (x.references ?? []).map((r) => ({ object_id: r.object_id, revision: r.cited_revision, ...(r.section ? { section: r.section } : {}) })),
         },
-        headers: { "Idempotency-Key": `ui-finish-${crypto.randomUUID()}` },
+        headers: { "Idempotency-Key": `${key}-${crypto.randomUUID()}` },
       });
       if (!mounted.current) return; // the owner moved on; the live stream refreshes the lists
       setState({ busy: false, error: "" });
@@ -260,11 +270,78 @@ function Finish({ api, projectId, x, onSaved }: { api: Api; projectId: string; x
       if (mounted.current) setState({ busy: false, error: message(err) });
     }
   }
+  return { ...state, save };
+}
+
+// Marks a handoff as done or opens it again.
+function Finish(props: MarkProps) {
+  const { busy, error, save } = useSaveFields(props, "ui-finish");
+  const { status, ...fields } = props.x.fields ?? {};
   return (
     <>
       {" "}
-      <button className="secondary small" onClick={save} disabled={state.busy}>{status === "done" ? "Reopen" : "Mark as done"}</button>
-      {state.error && <span role="alert" className="error"> Not saved: {state.error}</span>}
+      <button className="secondary small" onClick={() => save(status === "done" ? fields : { ...fields, status: "done" })} disabled={busy}>
+        {status === "done" ? "Reopen" : "Mark as done"}
+      </button>
+      {error && <span role="alert" className="error"> Not saved: {error}</span>}
+    </>
+  );
+}
+
+// Whether an entry is historical and what replaces it, with the actions to change that on its current revision.
+function Superseded({ onFollow, ...props }: MarkProps & { onFollow: (to: Follow) => void }) {
+  const { api, projectId, x } = props;
+  const [picking, setPicking] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const { busy, error, save } = useSaveFields({ ...props, onSaved: (n) => (setPicking(false), props.onSaved(n)) }, "ui-historical");
+  const { status, replaced_by, ...fields } = x.fields ?? {};
+  const historical = status === "historical";
+  const by = historical ? x.references?.find((r) => r.object_id === replaced_by) : undefined;
+  const latest = x.revision === x.current_revision;
+  return (
+    <>
+      <dl className="facts">
+        <dt>Status</dt>
+        <dd>
+          {historical ? <><span className="flag">Historical</span> Agents no longer get it as context.</> : "Current"}
+          {latest && (historical ? (
+            <>
+              {" "}
+              <button className="secondary small" disabled={busy} onClick={() => save(fields)}>Mark as current</button>
+            </>
+          ) : (
+            <>
+              {" "}
+              <button ref={toggle} className="secondary small" aria-expanded={picking} disabled={busy} onClick={() => setPicking(!picking)}>Mark as historical</button>
+            </>
+          ))}
+          {error && <span role="alert" className="error"> Not saved: {error}</span>}
+        </dd>
+        {by && (
+          <>
+            <dt>Replaced by</dt>
+            <dd>
+              {by.purged ? by.title : (
+                // The replacement as it is now; one in the trash only shows as it was cited.
+                <button className="link strong" onClick={() => onFollow({ ...by, revision: by.removed ? by.cited_revision : by.current_revision })}>{by.title}</button>
+              )}
+              {by.project && <span className="muted"> in {by.project}</span>}
+              {by.removed && <span className="flag"> {by.purged ? (by.project_id ? "Not available" : "Deleted for good") : "In the trash"}</span>}
+            </dd>
+          </>
+        )}
+      </dl>
+      {picking && latest && !historical && (
+        <ReplacementPicker
+          api={api}
+          projectId={projectId}
+          selfId={x.id}
+          sourceType={x.type}
+          disabled={busy}
+          onConfirm={(id) => save({ ...fields, status: "historical", ...(id ? { replaced_by: id } : {}) })}
+          onCancel={() => (setPicking(false), toggle.current?.focus())}
+        />
+      )}
     </>
   );
 }

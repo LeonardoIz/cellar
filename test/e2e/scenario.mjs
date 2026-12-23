@@ -493,7 +493,7 @@ try {
   // Opening the cited revision leads back to the citing entry, by name, then to the project.
   await ref.getByRole("button", { name: "Open r1" }).click();
   await A.page.getByRole("heading", { level: 1, name: REPORT }).waitFor();
-  await A.page.getByText("Historical revision. The current revision is r3.").waitFor();
+  await A.page.getByText("Earlier revision. The current revision is r3.").waitFor();
   // Another historical revision (r2, not r1) next to the current one, side by side on a desktop.
   await compareR2(A.page, report);
   const panes = await Promise.all(["Selected r2", "Current r3"].map((n) => A.page.getByRole("figure", { name: n }).boundingBox()));

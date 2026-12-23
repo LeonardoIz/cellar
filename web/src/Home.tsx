@@ -63,7 +63,7 @@ export function Home({ api, projects, refresh, links, firstUse }: Props) {
       name={n.title}
       href={links.node(n)}
       onOpen={() => links.onNode(n)}
-      meta={<><span title={where(n)}>{where(n)}</span><When at={n.updated_at} /></>}
+      meta={<>{n.historical && <span className="flag">Historical</span>}<span title={where(n)}>{where(n)}</span><When at={n.updated_at} /></>}
     />
   );
   // The latest open handoff of each project: where the owner or an agent left off.

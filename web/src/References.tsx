@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { o, p, type Api, type CellarObject, type Change, type Foreign, type Project, type Reference, type Section } from "./api";
 import { Loaded, NOUN, TypeTag, useLoad, WhenToUse } from "./ui";
 
@@ -128,6 +128,54 @@ export function ReferencePicker({ api, projectId, sourceType, refs, onChange, di
   );
 }
 
+type ReplacementProps = { api: Api; projectId: string; selfId: string; sourceType: string; disabled: boolean; onConfirm: (objectId: string) => void; onCancel: () => void };
+
+// Marks an entry as historical, optionally naming the one that replaces it. The server cites it if the entry does not yet.
+export function ReplacementPicker({ api, projectId: here, selfId, sourceType, disabled, onConfirm, onCancel }: ReplacementProps) {
+  const [project, setProject] = useState<Project | null>(null); // null: this one
+  const projectId = project?.id ?? here;
+  const [chosen, setChosen] = useState("");
+  const objects = useCitable(api, projectId, sourceType);
+  const group = useRef<HTMLDivElement>(null);
+  useEffect(() => group.current?.focus(), []);
+  return (
+    <div className="ref-add" role="group" aria-label="Mark as historical" tabIndex={-1} ref={group} onKeyDown={(e) => e.key === "Escape" && (e.preventDefault(), onCancel())}>
+      <ProjectSelect api={api} id="replacement-project" value={projectId} disabled={disabled} onChange={(x) => (setProject(x), setChosen(""))} />
+      <Loaded state={objects} what="entries">
+        {(list) => (
+          <>
+            <label htmlFor="replacement">Replaced by (optional)</label>
+            <select id="replacement" value={chosen} disabled={disabled} onChange={(e) => setChosen(e.target.value)}>
+              <option value="">No replacement</option>
+              {list.filter((c) => c.object_id !== selfId).map((c) => <EntryOption key={c.object_id} c={c} />)}
+            </select>
+          </>
+        )}
+      </Loaded>
+      <div className="actions">
+        <button type="button" className="secondary" disabled={disabled} onClick={() => onConfirm(chosen)}>{disabled ? "Saving…" : "Mark as historical"}</button>
+        <button type="button" className="secondary" disabled={disabled} onClick={onCancel}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+// The entries of a project that an entry of sourceType may cite, by title.
+const useCitable = (api: Api, projectId: string, sourceType: string) =>
+  useLoad(
+    () =>
+      api<{ objects: Change[] }>(p(projectId, "/objects")).then((r) =>
+        r.objects.filter((c) => sourceType === "note" || c.type !== "note").sort((a, b) => a.title.localeCompare(b.title)),
+      ),
+    [api, projectId, sourceType],
+  );
+
+const EntryOption = ({ c }: { c: Change }) => (
+  <option value={c.object_id}>
+    {c.title} ({c.type === "note" ? "private note" : (NOUN[c.type] ?? c.type)}{c.historical ? ", historical" : ""})
+  </option>
+);
+
 type AddProps = { api: Api; projectId: string; sourceType: string; taken: Set<string>; disabled: boolean; onPin: (r: Reference) => void; onCancel: () => void };
 
 function AddReference({ api, projectId: here, sourceType, taken, disabled, onPin, onCancel }: AddProps) {
@@ -137,13 +185,7 @@ function AddReference({ api, projectId: here, sourceType, taken, disabled, onPin
   const [chosenRev, setChosenRev] = useState(0); // 0 follows the current revision
   const [section, setSection] = useState("");
 
-  const objects = useLoad(
-    () =>
-      api<{ objects: Change[] }>(p(projectId, "/objects")).then((r) =>
-        r.objects.filter((c) => sourceType === "note" || c.type !== "note").sort((a, b) => a.title.localeCompare(b.title)),
-      ),
-    [api, projectId, sourceType],
-  );
+  const objects = useCitable(api, projectId, sourceType);
   const revsLoad = useLoad(
     () => (source ? api<{ revisions: Change[] }>(o(projectId, source, "/revisions")).then((r) => r.revisions) : Promise.resolve(null)),
     [api, projectId, source],
@@ -201,11 +243,7 @@ function AddReference({ api, projectId: here, sourceType, taken, disabled, onPin
               onChange={(e) => (setSource(e.target.value), setChosenRev(0), setSection(""))}
             >
               <option value="">Choose an entry…</option>
-              {list.map((c) => (
-                <option key={c.object_id} value={c.object_id}>
-                  {c.title} ({c.type === "note" ? "private note" : (NOUN[c.type] ?? c.type)})
-                </option>
-              ))}
+              {list.map((c) => <EntryOption key={c.object_id} c={c} />)}
             </select>
             {sourceType !== "note" && <p className="hint">Private notes cannot be cited here: clients would see a reference to them.</p>}
           </>

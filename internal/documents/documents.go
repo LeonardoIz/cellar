@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -66,6 +67,8 @@ type readOut struct {
 	Author          core.Author          `json:"author"`
 	CreatedAt       time.Time            `json:"created_at"`
 	References      []core.Reference     `json:"references"`
+	Historical      bool                 `json:"historical,omitempty"`
+	ReplacedBy      string               `json:"replaced_by,omitempty"`
 	TotalElements   int                  `json:"total_elements"`
 	Matched         int                  `json:"matched"`
 	Elements        []core.CanvasElement `json:"elements"`
@@ -110,6 +113,8 @@ type updateIn struct {
 	NextAction       *string          `json:"next_action,omitempty" jsonschema:"handoffs only: new next action; absent keeps it"`
 	Progress         *string          `json:"progress,omitempty" jsonschema:"handoffs only: new progress; absent keeps it, empty clears it"`
 	Closed           *bool            `json:"closed,omitempty" jsonschema:"handoffs only: true once its work is done, so context leaves it out; false opens it again; absent keeps it"`
+	Historical       *bool            `json:"historical,omitempty" jsonschema:"documents, findings and decisions: true once superseded, so context leaves it out; false makes it current again; absent keeps it"`
+	ReplacedBy       *string          `json:"replaced_by,omitempty" jsonschema:"only with historical: ID of the entry that replaces this one, cited if it is not already; empty clears it; absent keeps it"`
 	IdempotencyKey   string           `json:"idempotency_key,omitempty" jsonschema:"retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters"`
 }
 
@@ -171,11 +176,11 @@ func Operations(svc *core.Service) []registry.Operation {
 				return compact(svc.CreateObject(ctx, p, in.Project, in.IdempotencyKey,
 					core.Draft{Type: core.TypeDocument, Title: in.Title, Body: in.Body, References: in.References}))
 			}),
-		registry.New(op("documents.update", "Revise a shared Markdown document at expected_revision; attributes left out are kept. Canvases change through canvases.apply.", true, writeLimit),
+		registry.New(op("documents.update", "Revise a shared Markdown document at expected_revision; attributes left out are kept. historical marks it superseded, canvases too. Canvas content changes through canvases.apply.", true, writeLimit),
 			func(ctx context.Context, p core.Principal, in updateIn) (writeOut, error) {
 				return compact(update(ctx, svc, p, in, core.TypeDocument))
 			}),
-		registry.New(op("memory.update", "Revise a finding, decision or handoff at expected_revision; attributes left out are kept. Set closed on a handoff once its work is done. Returns the new revision.", true, writeLimit),
+		registry.New(op("memory.update", "Revise a finding, decision or handoff at expected_revision; attributes left out are kept. closed finishes a handoff; historical marks a superseded finding or decision. Returns the revision.", true, writeLimit),
 			func(ctx context.Context, p core.Principal, in updateIn) (writeOut, error) {
 				return compact(update(ctx, svc, p, in, core.TypeFinding, core.TypeDecision, core.TypeHandoff))
 			}),
@@ -239,11 +244,17 @@ func update(ctx context.Context, svc *core.Service, p core.Principal, in updateI
 	if cur.Type == core.TypeSkill {
 		return core.Object{}, fmt.Errorf("%w: a skill is revised with skills.update", core.ErrInvalid)
 	}
-	if !slices.Contains(types, cur.Type) || cur.Format != core.FormatMarkdown {
+	mark := in.Historical != nil || in.ReplacedBy != nil
+	// A canvas is only marked here.
+	markOnly := mark && in.Title == nil && in.Body == nil && in.References == nil
+	if !slices.Contains(types, cur.Type) || cur.Format != core.FormatMarkdown && !markOnly {
 		return core.Object{}, fmt.Errorf("%w: this operation revises a Markdown %v, not a %s %s", core.ErrInvalid, types, cur.Format, cur.Type)
 	}
 	if cur.Type != core.TypeHandoff && (in.NextAction != nil || in.Progress != nil || in.Closed != nil) {
 		return core.Object{}, fmt.Errorf("%w: next_action, progress and closed apply only to handoffs", core.ErrInvalid)
+	}
+	if cur.Type == core.TypeHandoff && mark {
+		return core.Object{}, fmt.Errorf("%w: historical and replaced_by do not apply to handoffs; set closed", core.ErrInvalid)
 	}
 	d := core.Draft{Type: cur.Type, Title: cur.Title, Body: cur.Body, Fields: cur.Fields, References: []core.RefInput{}}
 	for _, r := range cur.References {
@@ -258,6 +269,11 @@ func update(ctx context.Context, svc *core.Service, p core.Principal, in updateI
 	set(&d.Body, in.Body)
 	if in.References != nil {
 		d.References = *in.References
+	}
+	if mark {
+		if err := setMark(&d, in.Historical, in.ReplacedBy, cur.Format); err != nil {
+			return core.Object{}, err
+		}
 	}
 	if cur.Type == core.TypeHandoff {
 		next, progress := d.Fields["next_action"], d.Fields["progress"]
@@ -276,6 +292,35 @@ func update(ctx context.Context, svc *core.Service, p core.Principal, in updateI
 		}
 	}
 	return svc.UpdateObject(ctx, p, in.Project, in.ObjectID, in.IdempotencyKey, in.ExpectedRevision, d)
+}
+
+// setMark applies historical and replaced_by, where nil keeps what d has.
+func setMark(d *core.Draft, historical *bool, replacedBy *string, format string) error {
+	fields := map[string]string{}
+	maps.Copy(fields, d.Fields)
+	d.Fields = fields
+	if historical != nil {
+		if *historical {
+			fields[core.FieldStatus] = core.StatusHistorical
+		} else {
+			delete(fields, core.FieldStatus)
+			delete(fields, core.FieldReplacedBy)
+		}
+	}
+	switch {
+	case replacedBy == nil:
+	case *replacedBy == "":
+		delete(fields, core.FieldReplacedBy)
+	case fields[core.FieldStatus] != core.StatusHistorical:
+		return fmt.Errorf("%w: replaced_by needs historical", core.ErrInvalid)
+	default:
+		fields[core.FieldReplacedBy] = *replacedBy
+		// Asked for by name, so it is cited even if these references leave it out.
+		if format == core.FormatMarkdown && !slices.ContainsFunc(d.References, func(r core.RefInput) bool { return r.ObjectID == *replacedBy }) {
+			d.References = append(slices.Clip(d.References), core.RefInput{ObjectID: *replacedBy})
+		}
+	}
+	return nil
 }
 
 func read(ctx context.Context, svc *core.Service, p core.Principal, in readIn) (readOut, error) {
@@ -301,6 +346,7 @@ func read(ctx context.Context, svc *core.Service, p core.Principal, in readIn) (
 	matched := filter(c.Canvas.Elements, in.IDs, in.Region)
 	out := readOut{ObjectID: c.ID, Type: c.Type, Title: c.Title, Revision: c.Revision, CurrentRevision: c.CurrentRevision,
 		Removed: c.Removed, Author: c.Author, CreatedAt: c.CreatedAt, References: c.References,
+		Historical: c.Fields[core.FieldStatus] == core.StatusHistorical, ReplacedBy: c.Fields[core.FieldReplacedBy],
 		TotalElements: len(c.Canvas.Elements), Matched: len(matched), Elements: []core.CanvasElement{}}
 	size := 0
 	for i := in.Offset; i < len(matched); i++ {

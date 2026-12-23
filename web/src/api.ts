@@ -33,6 +33,7 @@ export type Change = {
   created_at: string;
   format?: Format; // absent from older servers: markdown
   closed?: boolean; // a handoff whose work is done
+  historical?: boolean; // a superseded entry
   excerpt?: string; // a short plain-text line from the current body, when the list endpoint provides one
   cited_by?: number; // how many other entries cite it, in the same listing
 };
@@ -72,7 +73,7 @@ export type CanvasObject = CellarObject & { canvas: CanvasContent };
 export type ArtifactPreview = { artifact: Artifact; kind: "text" | "image" | "audio" | "video" | "pdf"; media_type: string; data: string };
 // POST /artifacts/{id}/grants: a bearer link on the separate artifact origin. Kept in memory only, never stored.
 export type Grant = { url: string; mode: "download" | "preview"; revision: number; expires_at: string };
-export type SearchHit = { object_id: string; type: string; title: string; revision: number; snippet: string; author: Author; created_at: string };
+export type SearchHit = { object_id: string; type: string; title: string; revision: number; snippet: string; author: Author; created_at: string; historical?: boolean };
 export type SearchMode = "fts5" | "semantic";
 export type SemanticCategory = "rate_limited" | "transient" | "permanent" | "invalid_input" | "invalid_response" | "provider_failed" | "indexing_failed";
 export type SemanticProfile = {
@@ -131,7 +132,7 @@ export type AgentContext = {
 };
 export type Section = { title: string; section: string; revision: number; content: string };
 // GET /overview: the owner's bounded workspace graph. Nodes never carry bodies; edges join returned nodes only.
-export type OverviewNode = { kind: "object" | "artifact" | "global"; id: string; project_id?: string; type?: string; format?: Format; media_type?: string; title: string; closed?: boolean; revision: number; updated_at: string };
+export type OverviewNode = { kind: "object" | "artifact" | "global"; id: string; project_id?: string; type?: string; format?: Format; media_type?: string; title: string; closed?: boolean; historical?: boolean; revision: number; updated_at: string };
 export type OverviewEdge = { from: string; to: string; kind: "reference" | "image"; revision: number; section?: string; outdated: boolean };
 export type Overview = { project_id?: string; limit: number; truncated: boolean; edges_truncated: boolean; nodes: OverviewNode[] | null; edges: OverviewEdge[] | null };
 export type GlobalKind = "context" | "decision" | "finding" | "skill";

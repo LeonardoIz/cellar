@@ -17,7 +17,7 @@
     "name": "handoffs.record"
    },
    {
-    "description": "List a project's current objects (documents, findings, decisions, handoffs) with ID, type, revision, title and author, in pages, to find IDs for read and references. closed marks a finished handoff.",
+    "description": "List a project's current objects (documents, findings, decisions, handoffs): ID, type, revision, title, author, in pages, for read and references. closed: finished handoff. historical: superseded.",
     "effects": "read",
     "name": "objects.list"
    },
@@ -470,6 +470,13 @@
      "description": "the current revision you read; a stale value fails with conflict and the current_revision",
      "type": "integer"
     },
+    "historical": {
+     "description": "documents, findings and decisions: true once superseded, so context leaves it out; false makes it current again; absent keeps it",
+     "type": [
+      "null",
+      "boolean"
+     ]
+    },
     "idempotency_key": {
      "description": "retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters",
      "type": "string"
@@ -519,6 +526,13 @@
      "type": [
       "null",
       "array"
+     ]
+    },
+    "replaced_by": {
+     "description": "only with historical: ID of the entry that replaces this one, cited if it is not already; empty clears it; absent keeps it",
+     "type": [
+      "null",
+      "string"
      ]
     },
     "title": {
@@ -668,6 +682,13 @@
      "description": "the current revision you read; a stale value fails with conflict and the current_revision",
      "type": "integer"
     },
+    "historical": {
+     "description": "documents, findings and decisions: true once superseded, so context leaves it out; false makes it current again; absent keeps it",
+     "type": [
+      "null",
+      "boolean"
+     ]
+    },
     "idempotency_key": {
      "description": "retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters",
      "type": "string"
@@ -717,6 +738,13 @@
      "type": [
       "null",
       "array"
+     ]
+    },
+    "replaced_by": {
+     "description": "only with historical: ID of the entry that replaces this one, cited if it is not already; empty clears it; absent keeps it",
+     "type": [
+      "null",
+      "string"
      ]
     },
     "title": {

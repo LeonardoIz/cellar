@@ -22,6 +22,7 @@ type Props = {
 };
 
 const PER_GROUP = 12;
+const flagged = (hint: string, historical?: boolean) => (historical ? `${hint}, historical` : hint);
 const TYPE: Record<string, string> = { document: "Note", note: "Private note", finding: "Finding", decision: "Decision", handoff: "Handoff", skill: "Skill" };
 
 // The one search. It lists what this project already shows the owner and filters it here as they type; the lists load
@@ -52,10 +53,10 @@ export function Palette({ api, owner, place, live, projectId, commands, projectN
     const out: Command[] = [];
     for (const c of objects.data ?? [])
       if (!c.removed)
-        out.push({ id: `o:${c.object_id}`, label: c.title, group: "Documents and memory", hint: c.format === "canvas" ? (c.type === "note" ? "Private canvas" : "Canvas") : (TYPE[c.type] ?? c.type), run: () => onOpenEntry(c) });
+        out.push({ id: `o:${c.object_id}`, label: c.title, group: "Documents and memory", hint: flagged(c.format === "canvas" ? (c.type === "note" ? "Private canvas" : "Canvas") : (TYPE[c.type] ?? c.type), c.historical), run: () => onOpenEntry(c) });
     for (const a of files.data ?? []) out.push({ id: `a:${a.id}`, label: a.filename, group: "Artifacts", hint: a.declared_media_type, run: () => onOpenArtifact(a.id) });
     for (const n of nodes.data ?? [])
-      out.push({ id: `n:${n.id}`, label: n.title, group: "Everywhere", hint: `${n.kind === "global" ? "Global" : projectName(n.project_id!)}, ${kindLabel(n)}`, run: () => onOpenNode(n) });
+      out.push({ id: `n:${n.id}`, label: n.title, group: "Everywhere", hint: flagged(`${n.kind === "global" ? "Global" : projectName(n.project_id!)}, ${kindLabel(n)}`, n.historical), run: () => onOpenNode(n) });
     return out;
   }, [objects.data, files.data, nodes.data, projectName, onOpenNode, onOpenEntry, onOpenArtifact]);
 
@@ -78,7 +79,7 @@ export function Palette({ api, owner, place, live, projectId, commands, projectN
       id: `h:${h.object_id}`,
       label: h.title,
       group: "In the text",
-      hint: TYPE[h.type] ?? h.type,
+      hint: flagged(TYPE[h.type] ?? h.type, h.historical),
       detail: plainLine(h.snippet),
       run: () => onOpenEntry(h),
     }));

@@ -229,7 +229,7 @@ function GlobalDetail(props: Props) {
                   {editBase && dirty && <p className="note" role="status">You have an unsaved draft of this entry. Choose Edit to continue it.</p>}
                   {!current && (
                     <p className="note row">
-                      <span className="flex">Historical revision. The current revision is r{e.current_revision}.</span>
+                      <span className="flex">Earlier revision. The current revision is r{e.current_revision}.</span>
                       {!revs.data?.at(-1)?.removed && <button className="link strong" onClick={() => void reuse(e)}>Use r{e.revision} again</button>}
                     </p>
                   )}
