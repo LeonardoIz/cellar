@@ -13,7 +13,7 @@ const clientA = { id: "u-a", kind: "client", name: "Client A" };
 const project = { id: "p1", slug: "harbor-survey", name: "Harbor survey" };
 const t = (m: number) => new Date(Date.UTC(2026, 11, 18, 9, m)).toISOString();
 
-type Rev = { revision: number; action: string; undoes?: number; removed: boolean; title: string; body: string; fields: Record<string, string>; references: unknown[]; author: typeof owner; created_at: string };
+type Rev = { revision: number; action: string; undoes?: number; removed: boolean; title: string; body: string; fields: Record<string, string>; references: unknown[]; artifacts?: unknown[]; author: typeof owner; created_at: string };
 type Obj = { id: string; type: string; revs: Rev[] };
 
 let objects: Record<string, Obj>;
@@ -96,6 +96,16 @@ function resolveRefs(store: Record<string, Obj>, srcType: string, refs: { object
   });
 }
 
+// Pins the artifacts of a write as the server does.
+function resolveArtifacts(pid: string, list: { artifact_id: string; revision?: number }[] = []) {
+  return list.map(({ artifact_id, revision }) => {
+    const revs = (artifacts[pid] ?? []).filter((a) => a.id === artifact_id);
+    const n = revision || revs.length;
+    const a = revs[n - 1];
+    return { artifact_id, filename: a.filename, media_type: a.declared_media_type, cited_revision: n, current_revision: revs.length, outdated: n < revs.length, removed: false };
+  });
+}
+
 function rev(n: number, title: string, extra: Partial<Rev> = {}): Rev {
   return { revision: n, action: n === 1 ? "create" : "update", removed: false, title, body: "", fields: {}, references: [], author: clientA, created_at: t(n), ...extra };
 }
@@ -147,7 +157,7 @@ function seed() {
 }
 
 const summary = (o: Obj, r: Rev) => ({ object_id: o.id, type: o.type, revision: r.revision, action: r.action, undoes: r.undoes, removed: r.removed, format: r.fields.canvas ? "canvas" : "markdown", title: r.title, ...(o.type === "handoff" && r.fields.status === "done" && { closed: true }), ...(r.fields.status === "historical" && { historical: true }), author: r.author, created_at: r.created_at });
-const full = (o: Obj, r: Rev) => ({ ...summary(o, r), id: o.id, current_revision: o.revs.length, body: r.body, fields: r.fields, references: r.references, ...(citing(o.id).length && { cited_by: citing(o.id).length }) });
+const full = (o: Obj, r: Rev) => ({ ...summary(o, r), id: o.id, current_revision: o.revs.length, body: r.body, fields: r.fields, references: r.references, ...(r.artifacts?.length && { artifacts: r.artifacts }), ...(citing(o.id).length && { cited_by: citing(o.id).length }) });
 // Every entry that cites id now, with its project.
 const citing = (id: string) =>
   Object.entries(byProject).flatMap(([pid, store]) =>
@@ -455,6 +465,16 @@ async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
     const page = all.slice(from, from + historyPage);
     return json(200, { [name]: page, ...(from + historyPage < all.length && { next_before: key(page.at(-1)!) }) });
   };
+  const cit = pm[2].match(/^\/artifacts\/([^/]+)\/citations$/);
+  if (cit) {
+    return json(200, {
+      citations: Object.values(store).flatMap((x) => {
+        const r = x.revs.at(-1)!;
+        const c = (r.artifacts as { artifact_id: string; cited_revision: number; outdated: boolean }[] | undefined)?.find((a) => a.artifact_id === cit[1]);
+        return c ? [{ object_id: x.id, type: x.type, format: "markdown", title: r.title, revision: r.revision, cited_revision: c.cited_revision, outdated: c.outdated }] : [];
+      }),
+    });
+  }
   if (pm[2] === "/history/artifacts") return paged("revisions", [...(artifacts[pm[1]] ?? [])]);
   if (pm[2] === "/artifacts") {
     const all = artifacts[pm[1]] ?? [];
@@ -506,7 +526,8 @@ async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
       return invalid(String(e));
     }
     const id = `new${Object.keys(store).length}`;
-    store[id] = { id, type: b.type, revs: [rev(1, b.title, { author: owner, body: b.body, fields: b.fields ?? {}, references, created_at: t(50) })] };
+    const cited = resolveArtifacts(pm[1], (b as { artifacts?: [] }).artifacts);
+    store[id] = { id, type: b.type, revs: [rev(1, b.title, { author: owner, body: b.body, fields: b.fields ?? {}, references, artifacts: cited, created_at: t(50) })] };
     return written(full(store[id], store[id].revs[0]));
   }
   if (pm[2] === "/objects") {
@@ -569,7 +590,8 @@ async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
       } catch (e) {
         return invalid(String(e));
       }
-      o.revs.push(rev(cur + 1, b.title, { author: owner, body: b.body, fields: b.fields ?? {}, references, created_at: t(50 + cur) }));
+      const cited = resolveArtifacts(pm[1], (b as { artifacts?: [] }).artifacts);
+      o.revs.push(rev(cur + 1, b.title, { author: owner, body: b.body, fields: b.fields ?? {}, references, artifacts: cited, created_at: t(50 + cur) }));
       return written(full(o, o.revs[cur]));
     }
     case "/canvas": {
@@ -4237,7 +4259,7 @@ const pier = { object_id: "pier", type: "finding", title: "Pier 4 pilings show s
 
 test("outdated citations are listed, compared and pinned one reference at a time", async () => {
   delete (byProject.p1 as Partial<typeof byProject.p1>).handoff;
-  byProject.p1.plan = { id: "plan", type: "decision", revs: [rev(1, "Plan the survey", { body: "Why. [[pier-repairs:Pier 4 pilings show scour]]", references: [report(1), report(1, "Findings"), pier] })] };
+  byProject.p1.plan = { id: "plan", type: "decision", revs: [rev(1, "Plan the survey", { body: "Why. [[pier-repairs:Pier 4 pilings show scour]]", references: [report(1), report(1, "Findings"), pier], artifacts: resolveArtifacts("p1", [{ artifact_id: "a1", revision: 1 }]) })] };
   byProject.p2.pier.revs.push(rev(2, "Pier 4 scour is deeper"));
   const user = await signIn();
   const { panel, rows } = await outdated(user);
@@ -4261,6 +4283,7 @@ test("outdated citations are listed, compared and pinned one reference at a time
     references: [{ object_id: "report", revision: 2 }, { object_id: "report", revision: 1, section: "Findings" }, { object_id: "pier", revision: 1 }],
   });
   expect((post.body as { references: unknown[] }).references).toHaveLength(3);
+  expect(post.body).toMatchObject({ artifacts: [{ artifact_id: "a1", revision: 1 }] });
   expect(screen.getByText("Plan the survey now cites r2 of Tide gauge review.")).toBeTruthy();
   await waitFor(() => expect(document.activeElement).toBe(within(rows()[0]).getByRole("button", { name: "Plan the survey" })));
 
@@ -4934,4 +4957,54 @@ test("a private note may link a private note and an unpinned [[link]] renders as
   const preview = screen.getByRole("region", { name: "Preview" });
   expect(preview.querySelector("a, button")).toBeNull();
   expect(preview.textContent).toBe("Budget worries and Nowhere");
+});
+
+test("an entry cites an artifact at a revision, keeps it through other changes and is listed by the artifact", async () => {
+  const user = await signIn();
+  await screen.findByRole("heading", { level: 1, name: "Harbor survey" });
+  await newObject(user, "finding");
+  await user.type(screen.getByLabelText("Title"), "The chart shows drift");
+  await openRefs(user);
+  await user.click(screen.getByRole("button", { name: "Add reference" }));
+  const add = screen.getByRole("group", { name: "Add a reference" });
+  await user.selectOptions(within(add).getByLabelText("Cite"), "artifact");
+  await user.selectOptions(await within(add).findByLabelText("Artifact"), "a1");
+  await user.selectOptions(await within(add).findByLabelText("Revision"), "1");
+  await user.click(within(add).getByRole("button", { name: "Pin r1" }));
+  expect(screen.getByRole("button", { name: "Remove artifact gauge-chart.png r1" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Create finding" }));
+  expect(await within(detailPane()).findByRole("heading", { level: 1, name: "The chart shows drift" })).toBeTruthy();
+  const cited = { artifacts: [{ artifact_id: "a1", revision: 1 }] };
+  expect(posts()[0].body).toEqual({ type: "finding", title: "The chart shows drift", body: "", ...cited });
+  const row = within(detailPane()).getByText("gauge-chart.png").closest("li")!;
+  expect(row.textContent).toContain("Cited r1");
+  expect(row.textContent).toContain("Current r2");
+  expect(row.textContent).toContain("Newer revision exists");
+
+  await user.click(within(detailPane()).getByRole("button", { name: "Mark as historical" }));
+  await user.click(within(await screen.findByRole("group", { name: "Mark as historical" })).getByRole("button", { name: "Mark as historical" }));
+  await within(detailPane()).findByText("r2 of r2");
+  expect(posts()[1].body).toMatchObject({ fields: { status: "historical" }, ...cited });
+
+  await user.click(within(detailPane()).getByRole("button", { name: "Edit finding" }));
+  await user.click(screen.getByRole("button", { name: "Remove artifact gauge-chart.png r1" }));
+  await user.click(screen.getByRole("button", { name: "Save revision" }));
+  await within(detailPane()).findByText("r3 of r3");
+  expect(posts()[2].body).not.toHaveProperty("artifacts");
+  await user.click(within(detailPane()).getByText("Revision history"));
+  await user.click(await within(detailPane()).findByRole("button", { name: /^r1 / }));
+  await user.click(await within(detailPane()).findByRole("button", { name: "Compare revisions" }));
+  const selected = await within(detailPane()).findByRole("figure", { name: "Selected r1" });
+  expect(within(selected).getByText("Artifacts").nextElementSibling!.textContent).toContain("gauge-chart.png r1");
+
+  // The artifact lists what cites it now.
+  objects[Object.keys(objects).at(-1)!].revs.push(rev(4, "The chart shows drift", { artifacts: resolveArtifacts("p1", [{ artifact_id: "a1", revision: 1 }]) }));
+  await user.click(within(detailPane()).getByRole("button", { name: "Open r1" }));
+  await screen.findByRole("heading", { level: 1, name: "gauge-chart.png" });
+  expect(location.pathname).toBe("/p/harbor-survey/memory/artifact/a1/r1");
+  await user.click(screen.getByText("Cited by"));
+  const list = await screen.findByRole("list", { name: "Entries that cite this one" });
+  expect(list.textContent).toContain("Cites an older revision");
+  await user.click(within(list).getByRole("button", { name: "The chart shows drift" }));
+  expect(await within(detailPane()).findByText("r4 of r4")).toBeTruthy();
 });

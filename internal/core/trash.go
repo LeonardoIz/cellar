@@ -350,6 +350,7 @@ func (s *Service) purgeObject(ctx context.Context, tx *sql.Tx, t trashed) error 
 		`search_docs WHERE object_id = ?`,
 		`idempotency WHERE object_id = ?`,
 		`refs WHERE object_id = ?`,
+		`artifact_refs WHERE object_id = ?`,
 		`import_revisions WHERE `+imported,
 		`import_ids WHERE kind = 'object' AND local_id = ?`,
 	); err != nil {
@@ -412,6 +413,7 @@ func (s *Service) purgeProject(ctx context.Context, tx *sql.Tx, id string) error
 		`search_fts WHERE rowid IN (SELECT id FROM search_docs WHERE project_id = ?)`,
 		`search_docs WHERE project_id = ?`,
 		`refs WHERE object_id IN `+objects,
+		`artifact_refs WHERE object_id IN `+objects,
 		`idempotency WHERE object_id IN `+objects,
 		`artifact_pages WHERE artifact_id IN `+artifacts,
 		`artifact_idempotency WHERE artifact_id IN `+artifacts,

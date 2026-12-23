@@ -350,6 +350,28 @@
   "decisions.record": {
    "additionalProperties": false,
    "properties": {
+    "artifacts": {
+     "description": "files of this project to cite: artifact_id and revision (0 or absent pins the current one); at most 50",
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "artifact_id": {
+        "type": "string"
+       },
+       "revision": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "artifact_id"
+      ],
+      "type": "object"
+     },
+     "type": [
+      "null",
+      "array"
+     ]
+    },
     "body": {
      "description": "optional Markdown detail, at most 256 KiB",
      "type": "string"
@@ -401,6 +423,28 @@
   "documents.create": {
    "additionalProperties": false,
    "properties": {
+    "artifacts": {
+     "description": "files of this project to cite: artifact_id and revision (0 or absent pins the current one); at most 50",
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "artifact_id": {
+        "type": "string"
+       },
+       "revision": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "artifact_id"
+      ],
+      "type": "object"
+     },
+     "type": [
+      "null",
+      "array"
+     ]
+    },
     "body": {
      "description": "Markdown, at most 256 KiB",
      "type": "string"
@@ -452,6 +496,28 @@
   "documents.update": {
    "additionalProperties": false,
    "properties": {
+    "artifacts": {
+     "description": "replaces every cited artifact of this project (artifact_id, revision); absent keeps them",
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "artifact_id": {
+        "type": "string"
+       },
+       "revision": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "artifact_id"
+      ],
+      "type": "object"
+     },
+     "type": [
+      "null",
+      "array"
+     ]
+    },
     "body": {
      "description": "new Markdown body; absent keeps it",
      "type": [
@@ -553,6 +619,28 @@
   "findings.record": {
    "additionalProperties": false,
    "properties": {
+    "artifacts": {
+     "description": "files of this project to cite: artifact_id and revision (0 or absent pins the current one); at most 50",
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "artifact_id": {
+        "type": "string"
+       },
+       "revision": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "artifact_id"
+      ],
+      "type": "object"
+     },
+     "type": [
+      "null",
+      "array"
+     ]
+    },
     "body": {
      "description": "optional Markdown detail, at most 256 KiB",
      "type": "string"
@@ -604,6 +692,28 @@
   "handoffs.record": {
    "additionalProperties": false,
    "properties": {
+    "artifacts": {
+     "description": "files of this project to cite: artifact_id and revision (0 or absent pins the current one); at most 50",
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "artifact_id": {
+        "type": "string"
+       },
+       "revision": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "artifact_id"
+      ],
+      "type": "object"
+     },
+     "type": [
+      "null",
+      "array"
+     ]
+    },
     "body": {
      "description": "optional Markdown detail",
      "type": "string"
@@ -664,6 +774,28 @@
   "memory.update": {
    "additionalProperties": false,
    "properties": {
+    "artifacts": {
+     "description": "replaces every cited artifact of this project (artifact_id, revision); absent keeps them",
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "artifact_id": {
+        "type": "string"
+       },
+       "revision": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "artifact_id"
+      ],
+      "type": "object"
+     },
+     "type": [
+      "null",
+      "array"
+     ]
+    },
     "body": {
      "description": "new Markdown body; absent keeps it",
      "type": [

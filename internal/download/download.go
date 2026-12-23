@@ -284,6 +284,17 @@ func markdown(o core.Object, files, byName map[string]string) string {
 		}
 		head = append(head, field{"references", refs})
 	}
+	if len(o.Artifacts) > 0 {
+		cited := []string{}
+		for _, a := range o.Artifacts {
+			file := files[a.ArtifactID]
+			if file == "" {
+				file = a.Filename + " (deleted)"
+			}
+			cited = append(cited, fmt.Sprintf("%s (r%d)", file, a.CitedRevision))
+		}
+		head = append(head, field{"artifacts", cited})
+	}
 	return head.String() + attachment.ReplaceAllStringFunc(o.Body, func(m string) string {
 		ref := m[len(attachmentStart) : len(m)-1]
 		digest, _, pinned := strings.Cut(ref, "/")

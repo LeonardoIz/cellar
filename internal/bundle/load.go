@@ -200,8 +200,8 @@ func (l *loader) load() error {
 		b.Summary.Revisions += len(b.Objects[i].Revisions)
 	}
 	b.Summary.Objects = len(b.Objects)
-	needed := slices.ContainsFunc(b.Objects, func(o Object) bool { return slices.ContainsFunc(o.Revisions, historical) })
-	if needed != (m.Version == VersionHistorical) {
+	needed := slices.ContainsFunc(b.Objects, func(o Object) bool { return slices.ContainsFunc(o.Revisions, needs040) })
+	if needed != (m.Version == Version040) {
 		return bad("version %d does not match what the revisions use", m.Version)
 	}
 	used := map[string]bool{}
@@ -266,9 +266,9 @@ func (l *loader) readJSON(rel string, v any) error {
 
 func (l *loader) manifest() error {
 	m := &l.b.Manifest
-	// load checks that VersionHistorical is used exactly when it is needed.
+	// load checks that Version040 is used exactly when it is needed.
 	if want := map[bool]int{true: VersionExternal, false: Version}[len(m.External) > 0]; m.Format != Format ||
-		m.Version != want && m.Version != VersionHistorical {
+		m.Version != want && m.Version != Version040 {
 		return bad("unsupported format %q version %d", m.Format, m.Version)
 	}
 	p := m.Project
@@ -432,7 +432,7 @@ func (l *loader) object(e Entry, o *Object) error {
 		default:
 			return fail(fmt.Sprintf("unknown action %q", r.Action))
 		}
-		if o.Purged && (r.Body.Size != 0 || len(r.Fields) != 0 || len(r.References) != 0) {
+		if o.Purged && (r.Body.Size != 0 || len(r.Fields) != 0 || len(r.References) != 0 || len(r.Artifacts) != 0) {
 			return fail("an object deleted for good has no content")
 		}
 		l.b.bodies[revKey{o.ID, r.Revision}] = r.Body
@@ -445,7 +445,7 @@ func (l *loader) object(e Entry, o *Object) error {
 
 func sameContent(a, b *Revision) bool {
 	return a.Title == b.Title && maps.Equal(a.Fields, b.Fields) && a.Body.SHA256 == b.Body.SHA256 && a.Body.Size == b.Body.Size &&
-		slices.Equal(a.References, b.References)
+		slices.Equal(a.References, b.References) && slices.Equal(a.Artifacts, b.Artifacts)
 }
 
 func (l *loader) artifact(e Entry, a *Artifact, used map[string]bool) error {
@@ -552,9 +552,9 @@ func (l *loader) tree() error {
 // holding the cited section.
 func (l *loader) contents(objects map[string]*Object) error {
 	l.sections = map[Reference]bool{}
-	artifacts := map[string]int{}
+	artifacts, byID := map[string]int{}, map[string][]ArtifactRevision{}
 	for _, a := range l.b.Artifacts {
-		artifacts[a.ID] = len(a.Revisions)
+		artifacts[a.ID], byID[a.ID] = len(a.Revisions), a.Revisions
 	}
 	for _, o := range l.b.Objects {
 		for _, r := range o.Revisions {
@@ -569,7 +569,18 @@ func (l *loader) contents(objects map[string]*Object) error {
 			for j, f := range r.References {
 				refs[j] = core.RefInput{ObjectID: f.ObjectID, Revision: f.Revision, Section: f.Section}
 			}
-			if err := core.ValidateDraft(core.Draft{Type: o.Type, Title: r.Title, Body: body, Fields: r.Fields, References: refs}); err != nil {
+			cited := make([]core.ArtifactRefInput, len(r.Artifacts))
+			for j, a := range r.Artifacts {
+				cited[j] = core.ArtifactRefInput{ArtifactID: a.ArtifactID, Revision: a.Revision}
+				_, err := core.NormalizeArtifactInput(core.ArtifactInput{Filename: a.Filename})
+				// One that is not in the bundle was deleted at the source.
+				revs, ok := byID[a.ArtifactID]
+				if !safeID(a.ArtifactID) || a.Revision < 1 || err != nil ||
+					ok && (a.Revision > len(revs) || revs[a.Revision-1].Filename != a.Filename) {
+					return bad("object %s revision %d artifact %d: not a revision of an artifact with that filename", o.ID, r.Revision, j+1)
+				}
+			}
+			if err := core.ValidateDraft(core.Draft{Type: o.Type, Title: r.Title, Body: body, Fields: r.Fields, References: refs, Artifacts: cited}); err != nil {
 				return bad("object %s revision %d: %v", o.ID, r.Revision, err)
 			}
 			if r.Fields[core.FieldReplacedBy] == o.ID {

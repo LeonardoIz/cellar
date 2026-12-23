@@ -79,11 +79,12 @@ type RefInput struct {
 
 // Draft is the content of a new revision.
 type Draft struct {
-	Type       string            `json:"type,omitempty"`
-	Title      string            `json:"title"`
-	Body       string            `json:"body"`
-	Fields     map[string]string `json:"fields,omitempty"`
-	References []RefInput        `json:"references,omitempty"`
+	Type       string             `json:"type,omitempty"`
+	Title      string             `json:"title"`
+	Body       string             `json:"body"`
+	Fields     map[string]string  `json:"fields,omitempty"`
+	References []RefInput         `json:"references,omitempty"`
+	Artifacts  []ArtifactRefInput `json:"artifacts,omitempty"`
 }
 
 // Reference is a stored reference as seen by a reader: the cited revision and the
@@ -165,6 +166,8 @@ type Object struct {
 	Body            string            `json:"body"`
 	Fields          map[string]string `json:"fields"`
 	References      []Reference       `json:"references"`
+	// Artifacts are the artifacts of its project that the revision cites.
+	Artifacts []ArtifactReference `json:"artifacts,omitempty"`
 	// CitedBy counts the other entries whose current revision cites any revision of this one.
 	CitedBy   int       `json:"cited_by,omitempty"`
 	Author    Author    `json:"author"`
@@ -251,6 +254,10 @@ func (s *Service) CreateObject(ctx context.Context, actor Principal, projectRef,
 		if err != nil {
 			return "", 0, err
 		}
+		cited, err := resolveArtifactRefs(ctx, tx, p.ID, "", d.Artifacts)
+		if err != nil {
+			return "", 0, err
+		}
 		id, err := newID()
 		if err != nil {
 			return "", 0, err
@@ -259,7 +266,10 @@ func (s *Service) CreateObject(ctx context.Context, actor Principal, projectRef,
 			VALUES (?, ?, ?, 1, ?, ?)`, id, p.ID, d.Type, actor.ID, now); err != nil {
 			return "", 0, err
 		}
-		return id, 1, insertRevision(ctx, tx, id, 1, d, refs, actor.ID, now)
+		if err := insertRevision(ctx, tx, id, 1, d, refs, actor.ID, now); err != nil {
+			return "", 0, err
+		}
+		return id, 1, insertArtifactRefs(ctx, tx, id, 1, cited)
 	})
 }
 
@@ -302,8 +312,15 @@ func (s *Service) UpdateObject(ctx context.Context, actor Principal, projectRef,
 		if err != nil {
 			return "", 0, err
 		}
+		cited, err := resolveArtifactRefs(ctx, tx, p.ID, objectID, d.Artifacts)
+		if err != nil {
+			return "", 0, err
+		}
 		rev := h.current + 1
 		if err := insertRevision(ctx, tx, objectID, rev, d, refs, actor.ID, now); err != nil {
+			return "", 0, err
+		}
+		if err := insertArtifactRefs(ctx, tx, objectID, rev, cited); err != nil {
 			return "", 0, err
 		}
 		return objectID, rev, setCurrent(ctx, tx, objectID, rev)
@@ -345,8 +362,8 @@ func undoTx(ctx context.Context, tx *sql.Tx, actor Principal, objectID string, c
 	return copyRevision(ctx, tx, actor, objectID, current, current-1, "undo", current, removed, now)
 }
 
-// RestoreRevision adds a revision with the title, body, fields and references of an earlier
-// one, recorded as an update. They are copied as they were, without being resolved again, so
+// RestoreRevision adds a revision with the title, body, fields, references and artifacts of an
+// earlier one, recorded as an update. They are copied as they were, without being resolved again, so
 // what has become of their targets since does not matter. Permissions, conflicts and
 // idempotency are those of UpdateObject.
 func (s *Service) RestoreRevision(ctx context.Context, actor Principal, projectRef, objectID, idemKey string, expected, revision int) (Object, error) {
@@ -398,6 +415,11 @@ func copyRevision(ctx context.Context, tx *sql.Tx, actor Principal, objectID str
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO refs (object_id, revision, position, target_id, target_revision, section)
 		SELECT object_id, ?, position, target_id, target_revision, section FROM refs WHERE object_id = ? AND revision = ?`,
+		rev, objectID, src); err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO artifact_refs (object_id, revision, position, artifact_id, artifact_revision, filename)
+		SELECT object_id, ?, position, artifact_id, artifact_revision, filename FROM artifact_refs WHERE object_id = ? AND revision = ?`,
 		rev, objectID, src); err != nil {
 		return 0, err
 	}
@@ -658,7 +680,7 @@ func validDraft(d Draft) error {
 			return fmt.Errorf("%w: reference %d needs an object_id and a section of at most 200 bytes", ErrInvalid, i+1)
 		}
 	}
-	return nil
+	return validArtifactRefs(d)
 }
 
 func cites(refs []RefInput, objectID string) bool {
@@ -777,7 +799,11 @@ func (s *Service) GetObject(ctx context.Context, actor Principal, projectRef, ob
 		r.Outdated = r.CitedRevision < r.CurrentRevision
 		o.References = append(o.References, r)
 	}
-	return o, rows.Err()
+	if err := rows.Err(); err != nil {
+		return Object{}, err
+	}
+	o.Artifacts, err = s.citedArtifacts(ctx, o.ID, o.Revision)
+	return o, err
 }
 
 // foreignProject reads a ForeignProject from project p, seen from project ?1.

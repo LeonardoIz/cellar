@@ -55,13 +55,13 @@ The client sees six tools, however many operations Cellar has, so the catalog co
 | `projects.list` | List projects |
 | `projects.create`, `projects.update`, `projects.delete` | Manage projects (`full`) |
 | `objects.list` | List the entries of a project, 50 per page unless `limit` says otherwise |
-| `citations.list` | List the entries of every project that cite an entry |
+| `citations.list` | List the entries that cite an entry, of every project, or an artifact (`artifact_id`) |
 | `citations.outdated` | List a project's references to older revisions. Fix one with `references` in `memory.update` or `documents.update`, or for a canvas, its card in `canvases.apply`; `section_missing` says that the cited section is gone |
 | `objects.delete` | Move an entry to the trash (`full`) |
 | `objects.restore_revision` | Save an earlier revision of an entry again as a new one. Not `trash.restore`, which brings back what was deleted |
-| `findings.record`, `decisions.record`, `handoffs.record` | Record memory with pinned references, to entries of any project |
+| `findings.record`, `decisions.record`, `handoffs.record` | Record memory with pinned references, to entries of any project, and cited `artifacts` of its own |
 | `memory.update` | Revise a finding, decision or handoff, close a handoff with `closed`, or mark the others `historical` |
-| `documents.create`, `documents.update` | Write shared Markdown documents |
+| `documents.create`, `documents.update` | Write shared Markdown documents, with references and cited `artifacts` |
 | `canvases.list`, `canvases.read`, `canvases.create`, `canvases.apply` | Read and edit shared canvases by element |
 | `artifacts.list`, `artifacts.get` | Read the details of artifacts |
 | `artifacts.write`, `artifacts.upload`, `artifacts.export`, `artifacts.page`, `artifacts.grant` | [Publish and share files](artifacts.md#publish-from-an-agent) |

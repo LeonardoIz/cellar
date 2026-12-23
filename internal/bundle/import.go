@@ -318,6 +318,17 @@ func (im *importer) run(slug string) error {
 				}
 			}
 		}
+		for _, r := range w.o.Revisions[w.from:] {
+			for pos, ref := range r.Artifacts {
+				// An artifact deleted at the source is not in the bundle. A copy from an earlier
+				// import stands for it if it has that revision; otherwise the source ID stays.
+				if _, err := im.tx.ExecContext(im.ctx, `INSERT INTO artifact_refs (object_id, revision, position, artifact_id, artifact_revision, filename)
+					VALUES (?1, ?2, ?3, coalesce((SELECT artifact_id FROM artifact_revisions WHERE artifact_id = ?4 AND revision = ?6 AND filename = ?7), ?5), ?6, ?7)`,
+					w.local, r.Revision, pos, im.artifacts[ref.ArtifactID], ref.ArtifactID, ref.Revision, ref.Filename); err != nil {
+					return fmt.Errorf("object %s revision %d artifact %d: %w", w.o.ID, r.Revision, pos+1, err)
+				}
+			}
+		}
 		if _, err := im.tx.ExecContext(im.ctx, `UPDATE objects SET current_revision = ? WHERE id = ?`, w.o.CurrentRevision, w.local); err != nil {
 			return err
 		}

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ApiError, o, type Api, type CellarObject, type Change, type Citation, type Reference, type Section } from "./api";
+import { ApiError, o, type Api, type ArtifactReference, type CellarObject, type Change, type Citation, type Reference, type Section } from "./api";
 import { CanvasView } from "./Canvas";
 import { DeleteButton, deleteEntry, type Deletable } from "./Delete";
 import { Compare } from "./Compare";
@@ -7,7 +7,7 @@ import { frontmatter, Markdown } from "./markdown";
 import { Attachment } from "./media";
 import { Modes, Outline, readingTime } from "./Prose";
 import type { SectionName } from "./ProjectPane";
-import { linked, ReplacementPicker } from "./References";
+import { linked, pinnedArtifacts, ReplacementPicker } from "./References";
 import { dateTimeFormat, describe, EarlierRevision, Loaded, message, NOUN, TypeTag, useLoad, useRefresh, WhenToUse } from "./ui";
 
 // back: where the Back link returns, when this entry was opened from another entry's reference.
@@ -178,11 +178,11 @@ export function Detail({ api, projectId, selection, onSelect, onFollow, onChange
           )}
 
           <section className="sources">
-            {!!x.references?.length && (
+            {!!(x.references?.length || x.artifacts?.length) && (
               <section aria-labelledby="refs-title">
                 <h2 id="refs-title">References</h2>
                 <ul className="lines">
-                  {x.references.map((r, i) => (
+                  {x.references?.map((r, i) => (
                     <RefItem
                       key={`${r.object_id}:${r.cited_revision}:${r.section}:${i}`}
                       id={`ref-${i}`}
@@ -192,11 +192,14 @@ export function Detail({ api, projectId, selection, onSelect, onFollow, onChange
                       onOpen={() => onFollow({ ...r, revision: r.cited_revision }, x.title)}
                     />
                   ))}
+                  {x.artifacts?.map((a, i) => (
+                    <ArtifactItem key={`${a.artifact_id}:${a.cited_revision}`} id={`cited-artifact-${i}`} a={a} onOpen={onOpenArtifact} />
+                  ))}
                 </ul>
               </section>
             )}
 
-            {!!x.cited_by && <CitedBy key={x.revision} api={api} projectId={projectId} id={x.id} count={x.cited_by} refresh={refresh} onOpen={(c) => onFollow(c, x.title)} />}
+            {!!x.cited_by && <CitedBy key={x.revision} api={api} path={o(projectId, x.id, "/citations")} count={x.cited_by} refresh={refresh} onOpen={(c) => onFollow(c, x.title)} />}
 
             <details className="panel history">
               <summary>
@@ -276,6 +279,7 @@ function useSaveFields({ api, projectId, x, onSaved }: MarkProps, key: string) {
           body: x.body,
           fields,
           references: (x.references ?? []).map((r) => ({ object_id: r.object_id, revision: r.cited_revision, ...(r.section ? { section: r.section } : {}) })),
+          ...pinnedArtifacts(x.artifacts),
         },
         headers: { "Idempotency-Key": `${key}-${crypto.randomUUID()}` },
       });
@@ -455,14 +459,14 @@ function Undo({ api, projectId, objectId, revs, onSelect, onChanged }: UndoProps
 
 const MOST = 500; // in one page of citations
 
-// The entries that cite this one now, of any project. Loaded only when opened.
-function CitedBy({ api, projectId, id, count, refresh, onOpen }: { api: Api; projectId: string; id: string; count: number; refresh: number; onOpen: (c: Citation) => void }) {
+// The entries that cite an entry or an artifact now, listed at path. Loaded only when opened. count is how many, when known.
+export function CitedBy({ api, path, count, refresh, onOpen }: { api: Api; path: string; count?: number; refresh: number; onOpen: (c: Citation) => void }) {
   const [open, setOpen] = useState(false);
-  const list = useLoad(() => (open ? api<{ citations: Citation[] }>(o(projectId, id, `/citations?limit=${MOST}`)).then((r) => r.citations) : Promise.resolve(null)), [api, projectId, id, open], true);
+  const list = useLoad(() => (open ? api<{ citations: Citation[] }>(`${path}?limit=${MOST}`).then((r) => r.citations) : Promise.resolve(null)), [api, path, open], true);
   useRefresh(refresh, list.reload);
   return (
     <details className="panel cited-by" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary><span>Cited by</span><small>{count === 1 ? "1 entry" : `${count} entries`}</small></summary>
+      <summary><span>Cited by</span>{count !== undefined && <small>{count === 1 ? "1 entry" : `${count} entries`}</small>}</summary>
       {open && (
         <Loaded state={{ ...list, data: list.data as Citation[] }} what="citations" empty="Nothing cites it any more.">
           {(l) => (
@@ -482,12 +486,32 @@ function CitedBy({ api, projectId, id, count, refresh, onOpen }: { api: Api; pro
                   </li>
                 ))}
               </ul>
-              {l.length === MOST && count > MOST && <p className="hint">The first {MOST} of {count}.</p>}
+              {l.length === MOST && (count === undefined || count > MOST) && <p className="hint">The first {MOST}{count !== undefined && ` of ${count}`}.</p>}
             </>
           )}
         </Loaded>
       )}
     </details>
+  );
+}
+
+function ArtifactItem({ id, a, onOpen }: { id: string; a: ArtifactReference; onOpen?: (id: string, revision: number) => void }) {
+  return (
+    <li className="line">
+      <div className="row">
+        <div className="flex largetext">
+          <span id={id} className="ref-title">{a.filename}</span>
+          <small className="parts">
+            <span><span className="tag">Artifact</span></span>
+            <span>Cited r{a.cited_revision}</span>
+            {!a.purged && <span>Current r{a.current_revision}</span>}
+            {a.outdated && !a.removed && <span className="flag">Newer revision exists</span>}
+            {a.removed && <span className="flag">{a.purged ? "Not available" : "In the trash"}</span>}
+          </small>
+        </div>
+        {!a.removed && onOpen && <button className="link" aria-describedby={id} onClick={() => onOpen(a.artifact_id, a.cited_revision)}>Open r{a.cited_revision}</button>}
+      </div>
+    </li>
   );
 }
 
