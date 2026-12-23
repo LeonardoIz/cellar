@@ -2,12 +2,14 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the API or the MCP operations.
 
-## Unreleased
+## 0.2.0 - 2026-12-23
 
 - Canvas: write directly on an element, copy, cut, paste and duplicate, select an area, align and distribute, and snap to neighbours while dragging.
 - Canvas: paste, drop or upload images, which become artifacts after you agree. A placed image keeps its proportions.
 - Canvas: bring to front and send to back, and connectors with fixed sides and an arrowhead at either end. In the API and over MCP, a change accepts `front`, and an arrow accepts `from_side`, `to_side`, `from_end` and `to_end`.
 - The wheel zooms the map on Home without holding Ctrl.
+
+0.1.0 refuses to edit or import a canvas whose arrows use the new attributes, so keep a backup from before the upgrade if you may go back.
 
 ## 0.1.0 - 2026-12-23
 
