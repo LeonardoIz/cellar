@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ApiError, o, p, type Api, type CanvasObject, type CellarObject, type Reference } from "./api";
-import { CanvasBoard, type CardInfo } from "./CanvasBoard";
+import { CanvasBoard, naturalSize, type CardInfo } from "./CanvasBoard";
 import * as M from "./canvasModel";
 import type { El } from "./canvasModel";
 import { PRIVACY, PrivacyChoice } from "./Editor";
+import { useAttach } from "./media";
 import { Loaded, message, textProblem, useLoad } from "./ui";
 
 type Props = {
@@ -128,6 +129,7 @@ export function CanvasView({ api, projectId, obj }: { api: Api; projectId: strin
 type EditorProps = {
   api: Api;
   projectId: string;
+  projectName: string; // named where uploading images asks for consent
   base: CellarObject;
   latestRevision?: number; // newest revision announced by live updates
   onDirty: (dirty: boolean) => void;
@@ -162,7 +164,7 @@ const MAX_UNDO = 200;
 
 // The draft lives only in this component: never in storage. Saving sends the difference from the revision it started
 // from as one batch with expected_revision, so a write elsewhere meanwhile is a conflict, never overwritten.
-function Workbench({ api, projectId, initial, latestRevision, onDirty, onSaved, onClose }: EditorProps & { initial: CanvasObject }) {
+function Workbench({ api, projectId, projectName, initial, latestRevision, onDirty, onSaved, onClose }: EditorProps & { initial: CanvasObject }) {
   const [server, setServer] = useState(initial);
   const [title, setTitle] = useState(initial.title);
   const [hist, setHist] = useState<History>({ past: [], present: initial.canvas.elements, future: [] });
@@ -181,11 +183,26 @@ function Workbench({ api, projectId, initial, latestRevision, onDirty, onSaved, 
   dirtyRef.current = dirty;
   const busy = status.step === "saving";
 
+  // Pasted, dropped or chosen images are uploaded with the owner's consent and land where they were dropped, one step
+  // apart. Their upload outlasts other edits, so each is added to the draft as it is by then.
+  const [uploading, setUploading] = useState(false);
+  const landing = useRef({ x: 0, y: 0 });
+  const files = useAttach({ api, projectId, projectName, isPrivate: initial.type === "note", place: "canvas", onUploading: setUploading }, (a, file) => {
+    const { x, y } = landing.current;
+    landing.current = { x: x + 24, y: y + 24 };
+    void naturalSize(file).then((size) => {
+      if (!mounted.current) return;
+      const el = M.make("image", x, y, { artifact_id: a.id, revision: a.revision, text: a.filename }, size);
+      lastMerge.current = undefined;
+      setHist((h) => (h.present.length >= M.LIMITS.elements ? h : { past: [...h.past, h.present].slice(-MAX_UNDO), present: [...h.present, el], future: [] }));
+    });
+  });
+
   useEffect(() => {
     mounted.current = true;
     return () => void (mounted.current = false);
   }, []);
-  useEffect(() => onDirty(dirty), [dirty, onDirty]);
+  useEffect(() => onDirty(dirty || uploading), [dirty, uploading, onDirty]);
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -344,6 +361,7 @@ function Workbench({ api, projectId, initial, latestRevision, onDirty, onSaved, 
         cardInfo={cardInfoFrom(server.references, picked)}
         onChange={edit}
         history={{ undo, redo, canUndo: hist.past.length > 0, canRedo: hist.future.length > 0 }}
+        files={{ note: files.note, panel: files.panel, choose: (at) => ((landing.current = at), files.choose()), stage: (list, at) => ((landing.current = at), void files.stage(list)) }}
         picking={{ selfId: server.id, canvasType: server.type, onCardInfo: (id, info) => setPicked((m) => ({ ...m, [id]: info })) }}
       />
     </section>

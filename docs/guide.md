@@ -32,7 +32,7 @@ Drafts live only in the open page. Leaving one asks first.
 
 **Revisions and conflicts.** Every save adds a revision. If someone else saved first, Cellar shows their version beside your draft and you choose which to keep. **Revision history** compares revisions and undoes the last one.
 
-**Canvases** hold text, sticky notes, shapes, groups, images, cards that cite an entry and arrows. Double-click an element, or press Enter, to write on it. Copy, cut and paste also work between canvases, and Ctrl+D duplicates. Drag the background with Shift, or with **Select an area**, to select several elements and then align or distribute them. A dragged element snaps to its neighbours; hold Alt to move it freely. If an agent changes a canvas while you edit it, your changes are applied on top of its revision. Export a canvas as PNG, SVG or JSON.
+**Canvases** hold text, sticky notes, shapes, groups, images, cards that cite an entry and arrows. Double-click an element, or press Enter, to write on it. Copy, cut and paste also work between canvases, and Ctrl+D duplicates. Drag the background with Shift, or with **Select an area**, to select several elements and then align or distribute them. A dragged element snaps to its neighbours; hold Alt to move it freely. Paste or drop images to place them: they become artifacts too, so Cellar asks first. If an agent changes a canvas while you edit it, your changes are applied on top of its revision. Export a canvas as PNG, SVG or JSON.
 
 ## Connections and access
 

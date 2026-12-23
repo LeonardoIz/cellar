@@ -1021,6 +1021,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
                       key={`${project.id}:${editing.n}`}
                       api={api}
                       projectId={project.id}
+                      projectName={project.name}
                       base={editing.target.base}
                       latestRevision={latest[editing.target.base.id]}
                       onDirty={markDirty}

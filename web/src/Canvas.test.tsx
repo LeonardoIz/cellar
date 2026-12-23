@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ApiError, type Api, type CanvasObject } from "./api";
@@ -12,6 +12,7 @@ const b: El = { id: "b", kind: "shape", shape: "ellipse", x: 400, y: 0, width: 1
 let canvas: CanvasObject;
 let posts: { path: string; body: { expected_revision: number; upsert?: El[]; delete?: string[]; title?: string }; key: string }[];
 let fail: ApiError[];
+let uploads: string[];
 
 function obj(elements: El[], extra: Partial<CanvasObject> = {}): CanvasObject {
   return { id: "board", type: "document", revision: 1, current_revision: 1, removed: false, format: "canvas", title: "Board", body: "", fields: {}, references: [], author: owner, created_at: "2026-12-18T09:00:00Z", canvas: { version: 1, elements }, ...extra };
@@ -33,6 +34,7 @@ const api = vi.fn(async (path: string, init?: { method?: string; body?: unknown;
     return canvas;
   }
   if (path.startsWith("/projects/p1/objects/board/canvas")) return canvas;
+  if (path.startsWith("/projects/p1/artifacts?filename=")) return uploads.push(path), { id: `up${uploads.length}`, revision: 1, current_revision: 1, filename: decodeURIComponent(path.split("=")[1]) };
   if (path === "/projects/p1/artifacts")
     return {
       artifacts: [
@@ -58,6 +60,7 @@ beforeEach(() => {
   canvas = obj([a, b]);
   posts = [];
   fail = [];
+  uploads = [];
   api.mockClear();
 });
 afterEach(() => {
@@ -68,7 +71,7 @@ afterEach(() => {
 async function open(onSaved = vi.fn()) {
   const user = userEvent.setup();
   const onDirty = vi.fn();
-  render(<CanvasEditor api={api} projectId="p1" base={canvas} onDirty={onDirty} onSaved={onSaved} onClose={() => {}} />);
+  render(<CanvasEditor api={api} projectId="p1" projectName="Harbor" base={canvas} onDirty={onDirty} onSaved={onSaved} onClose={() => {}} />);
   const editor = await screen.findByRole("region", { name: "Canvas editor" });
   return { user, editor, onDirty, onSaved };
 }
@@ -417,4 +420,47 @@ test("a dragged element snaps to its neighbours and shows the guide, except with
   await save(user);
   await screen.findByText("Saved as r3.");
   expect(posts[1].body.upsert![0]).toMatchObject({ x: 450, y: 37 });
+});
+
+const png = (name: string, extra = 0) => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Uint8Array(extra)])], name, { type: "image/png" });
+
+test("dropped images wait for consent, then land where they were dropped at their own shape", async () => {
+  vi.stubGlobal("createImageBitmap", async () => ({ width: 1600, height: 800, close: () => {} }));
+  const { user } = await open();
+  const stage = document.querySelector(".board-stage")!;
+  const doc = new File(["%PDF-1.7"], "doc.png", { type: "image/png" });
+  const drop = createEvent.drop(stage, { dataTransfer: { types: ["Files"], files: [png("one.png"), png("two.png"), png("big.png", 4 * 1024 * 1024), doc] } });
+  Object.assign(drop, { clientX: 40, clientY: 90 }); // jsdom gives drag events no position
+  fireEvent(stage, drop);
+  const consent = await screen.findByRole("region", { name: "Upload to Harbor?" });
+  expect(consent.textContent).toMatch(/big\.png.*Over 4\.0 MB, too large for a canvas.*doc\.png.*Not a PNG, JPEG, GIF or WebP image/s);
+  expect(uploads).toEqual([]);
+  await user.click(within(consent).getByRole("button", { name: "Upload 2 and place" }));
+  await waitFor(() => expect(canvasEls()).toHaveLength(4));
+  expect(screen.getByText(/Uploaded 2 files to the artifacts of Harbor and placed them here/)).toBeTruthy();
+  await save(user);
+  await screen.findByText("Saved as r2.");
+  const [one, two] = posts[0].body.upsert!;
+  expect(one).toMatchObject({ kind: "image", artifact_id: "up1", revision: 1, text: "one.png", width: 320, height: 160 });
+  expect([two.x! - one.x!, two.y! - one.y!]).toEqual([24, 24]);
+  vi.unstubAllGlobals();
+});
+
+test("an image pasted on a private canvas needs the acknowledgement; Cancel uploads nothing", async () => {
+  canvas = obj([a, b], { type: "note" });
+  const { user } = await open();
+  act(() => el("a").focus());
+  const paste = () => fireEvent.paste(el("a"), { clipboardData: { getData: () => "", files: [png("image.png")] } });
+  expect(paste()).toBe(false);
+  let consent = await screen.findByRole("region", { name: "Upload to Harbor?" });
+  expect(consent.textContent).toContain("This canvas is private, but the images placed on it will not be.");
+  expect((within(consent).getByRole("button", { name: "Upload and place" }) as HTMLButtonElement).disabled).toBe(true);
+  await user.click(within(consent).getByRole("button", { name: "Cancel" }));
+  expect(uploads).toEqual([]);
+  paste();
+  consent = await screen.findByRole("region", { name: "Upload to Harbor?" });
+  await user.click(within(consent).getByRole("checkbox"));
+  await user.click(within(consent).getByRole("button", { name: "Upload and place" }));
+  await waitFor(() => expect(canvasEls()).toHaveLength(3));
+  expect(uploads).toEqual(["/projects/p1/artifacts?filename=image.png"]);
 });

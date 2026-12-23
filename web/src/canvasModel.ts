@@ -75,12 +75,19 @@ const coord = (v: number) => clamp(Math.round(v), -LIMITS.coord, LIMITS.coord);
 const size = (v: number) => clamp(Math.round(v), MIN_SIZE, LIMITS.size);
 
 // A new element of kind centred on (cx, cy).
-export function make(kind: Exclude<Kind, "arrow" | "group">, cx: number, cy: number, extra: Partial<El> = {}): El {
-  const { w, h } = SIZE[kind];
+export function make(kind: Exclude<Kind, "arrow" | "group">, cx: number, cy: number, extra: Partial<El> = {}, at = { width: SIZE[kind].w, height: SIZE[kind].h }): El {
+  const { width: w, height: h } = at;
   const base: El = { id: newId(kind), kind, x: coord(cx - w / 2), y: coord(cy - h / 2), width: w, height: h };
   if (kind === "sticky") base.color = "yellow";
   if (kind === "shape") base.shape = "rectangle";
   return { ...base, ...extra };
+}
+
+// The size an image of w by h pixels is placed at: its own shape, no larger than the default space for one.
+export function imageSize(w: number, h: number): { width: number; height: number } {
+  if (!(w > 0 && h > 0)) return { width: SIZE.image.w, height: SIZE.image.h };
+  const k = Math.min(1, SIZE.image.w / w, SIZE.image.w / h);
+  return { width: size(w * k), height: size(h * k) };
 }
 
 // The batch that turns base into draft: changed or new elements, and removed IDs.

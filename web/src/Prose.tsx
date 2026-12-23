@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject, type TextareaHTMLAttributes } from "react";
 import { frontmatter, Markdown } from "./markdown";
-import { Attachment, useAttach, type AttachTarget } from "./media";
+import { Attachment, attachmentMarkdown, useAttach, type AttachTarget } from "./media";
 import { animate, Icon, Indicator, type IconName } from "./ui";
 
 // Writing and reading Markdown: the Edit/Read switch, the formatting toolbar with its shortcuts, the outline of a long
@@ -155,7 +155,8 @@ export function MarkdownField({ value, onValue, preview, onPreview, disabled, at
   const tools = FORMATS.length + (attach ? 1 : 0); // Attach, then the Preview switch, come after the formats
   const current = preview || disabled ? tools : stop;
   // Uploaded files go on their own line after the cursor, so a selection is never replaced.
-  const files = useAttach(attach, (md) => {
+  const files = useAttach(attach, (a) => {
+    const md = attachmentMarkdown(a);
     const el = area();
     if (!el) return;
     const at = el.selectionEnd;
