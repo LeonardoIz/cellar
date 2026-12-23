@@ -24,7 +24,7 @@ import (
 )
 
 // Version is reported in the MCP initialize result.
-const Version = "0.3.0"
+const Version = "0.4.0"
 
 const maxBodyBytes = 1 << 20
 

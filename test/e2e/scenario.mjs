@@ -791,7 +791,7 @@ try {
   await field.pressSequentially("gauge");
   await dialog.getByRole("option").filter({ hasText: REPORT }).waitFor();
   await A.page.waitForTimeout(400);
-  check(A.api.slice(loads).every((r) => r.startsWith(`GET /api/v1/projects/`) && r.includes("/search?") && r.endsWith("&limit=8")), `typing in the palette sent ${A.api.slice(loads)}`);
+  check(A.api.slice(loads).every((r) => r.startsWith("GET /api/v1/search?") && r.endsWith("&limit=50")), `typing in the palette sent ${A.api.slice(loads)}`);
   await overflow(A.page, "desktop palette");
   await shot(A.page, "desktop-palette");
   await field.press("Escape");
@@ -1136,7 +1136,7 @@ try {
 
   // 16. Privacy: no MCP response carried the private note or canvas; the owner still finds the note.
   check(!seen.some((t) => [...PRIVATE, "berth sketch", "Gate code sketch"].some((p) => t.includes(p))), "private text reached the client");
-  // The header's search looks inside the project while typing, on this server; the whole list comes on request.
+  // The header's search looks inside every project while typing, on this server; the whole list comes on request.
   await back(B.page);
   const searches = [];
   B.page.on("request", (r) => r.url().includes("/search?") && searches.push(new URL(r.url()).search));
@@ -1144,7 +1144,7 @@ try {
   await b.field.pressSequentially("Marisol");
   const inText = b.dialog.getByRole("option").filter({ hasText: NOTE.title });
   await inText.waitFor();
-  check((await inText.innerText()).includes("Marisol") && searches.every((q) => q.endsWith("&limit=8")), `text hits while typing ${searches}`);
+  check((await inText.innerText()).includes("Marisol") && searches.every((q) => q.endsWith("&limit=50")), `text hits while typing ${searches}`);
   await b.dialog.getByRole("option", { name: "Search the text for “Marisol”" }).click();
   await B.page.getByText("1 result for “Marisol”, best first").waitFor();
   await item(B.page, NOTE.title).waitFor();

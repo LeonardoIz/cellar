@@ -320,7 +320,8 @@ details[open]::details-content { height: auto; opacity: 1; }
 .cap-action:hover, button.link.cap-action:hover { color: var(--link); text-decoration: underline; text-underline-offset: 3px; }
 .cap-action .icon { width: 13px; height: 13px; }
 .group, .memory-group { margin: 0 0 2.5rem; }
-.outdated { margin-bottom: 1.5rem; }
+details.panel.outdated { margin-bottom: 2rem; }
+.version { margin-top: 2.5rem; }
 
 .row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.75rem; }
 .spread { justify-content: space-between; }

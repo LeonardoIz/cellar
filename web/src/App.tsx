@@ -989,7 +989,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
           </div>
           {page === "settings" && tab === "trash" && <Trash api={api} refresh={homeRefresh.overview + homeRefresh.global} onChanged={() => (projects.reload(), artifactsChanged(), setRefresh((n) => n + 1))} />}
           {me.version && (
-            <p className="hint">
+            <p className="hint version">
               <a href={`https://github.com/LeonardoIz/cellar/releases/tag/v${encodeURIComponent(me.version)}`} target="_blank" rel="noreferrer">Cellar {me.version}</a>
             </p>
           )}

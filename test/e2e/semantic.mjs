@@ -204,18 +204,20 @@ try {
   await page.getByRole("button", { name: "Choose project" }).click();
   await page.getByRole("list", { name: "Projects" }).getByRole("button").filter({ hasText: A.slug }).click();
   await page.getByRole("heading", { level: 1, name: A.name }).waitFor();
-  // The header's search, asked for the text of the project. With a provider active, typing alone sends nothing.
+  // The header's search, asked for the text of the project. Typing alone searches every
+  // project by words on this server, and never reaches a provider.
   const searchFor = async (q) => {
     await page.keyboard.press("Control+K");
     const dialog = page.getByRole("dialog", { name: "Search and commands" });
     await dialog.getByRole("combobox", { name: "Search" }).fill(q);
-    const active = (await status()).state === "active";
+    const queries = () => [...gem.requests, ...oai.requests].filter((r) => r.purpose === "query").length;
+    const before = queries();
     let early = 0;
-    const count = (r) => r.url().includes("/search?") && early++;
+    const count = (r) => r.url().includes("/projects/") && r.url().includes("/search?") && early++;
     page.on("request", count);
     await page.waitForTimeout(400);
     page.off("request", count);
-    check(!active || early === 0, "typing sent a query while a provider is active");
+    check(early === 0 && queries() === before, "typing sent a query to a provider");
     const sent = page.waitForRequest((r) => r.url().includes(`/search?q=${encodeURIComponent(q)}&limit=25`));
     await dialog.getByRole("option", { name: `Search the text for “${q}”` }).click();
     await sent;
