@@ -630,7 +630,7 @@ func TestOpenAPIConformance(t *testing.T) {
 		{"id": "s1", "kind": "sticky", "x": 20, "y": 40, "width": 200, "height": 120, "text": "Drift 4 mm", "color": "yellow", "parent": "g1"},
 		{"id": "c1", "kind": "card", "x": 300, "y": 40, "width": 240, "height": 120, "object_id": docID},
 		{"id": "i1", "kind": "image", "x": 0, "y": 400, "width": 320, "height": 200, "artifact_id": art["id"], "text": "Tide chart"},
-		{"id": "a1", "kind": "arrow", "from": "s1", "to": "c1"},
+		{"id": "a1", "kind": "arrow", "from": "s1", "to": "c1", "from_side": "right", "to_side": "left", "from_end": "arrow", "to_end": "none"},
 	}}
 	cv := e.expect(201, "POST", p+"/canvases", client, map[string]any{"title": "G-7 evidence map", "canvas": canvas}).body
 	cvPath := objs + "/" + cv["id"].(string)
@@ -646,6 +646,8 @@ func TestOpenAPIConformance(t *testing.T) {
 	e.expect(400, "POST", cvPath+"/canvas", client, map[string]any{"expected_revision": 1, "delete": []string{"s1"}}) // a1 would dangle
 	e.expect(201, "POST", cvPath+"/canvas", client, map[string]any{"expected_revision": 1, "delete": []string{"a1", "s1"},
 		"upsert": []map[string]any{{"id": "t1", "kind": "text", "width": 100, "height": 40, "text": "Replaced"}}})
+	e.expect(400, "POST", cvPath+"/canvas", client, map[string]any{"expected_revision": 2, "front": []string{"s1"}}) // deleted
+	e.expect(201, "POST", cvPath+"/canvas", client, map[string]any{"expected_revision": 2, "front": []string{"i1"}})
 	e.expect(409, "POST", cvPath+"/canvas", client, map[string]any{"expected_revision": 1, "title": "Stale"})
 
 	// Overview: owner-only workspace graph with real edges and no bodies.

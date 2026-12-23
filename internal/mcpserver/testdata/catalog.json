@@ -46,6 +46,16 @@
      "description": "the current revision you read; a stale value fails with conflict and the current_revision",
      "type": "integer"
     },
+    "front": {
+     "description": "element IDs to draw above the rest, in this order",
+     "items": {
+      "type": "string"
+     },
+     "type": [
+      "null",
+      "array"
+     ]
+    },
     "idempotency_key": {
      "description": "retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters",
      "type": "string"
@@ -63,7 +73,7 @@
      "type": "string"
     },
     "upsert": {
-     "description": "elements to replace by id or append. kind is text, sticky, shape (shape: rectangle, ellipse or diamond), group, image (artifact_id), card (object_id, section) or arrow (from, to); all but arrow need x, y, width and height; parent names a group; revision 0 pins the current one",
+     "description": "elements to replace by id or append. kind is text, sticky, shape (shape: rectangle, ellipse or diamond), group, image (artifact_id), card (object_id, section) or arrow (from, to; optional from_side and to_side: top, right, bottom or left; from_end and to_end: none or arrow); all but arrow need x, y, width and height; parent names a group; revision 0 pins the current one",
      "items": {
       "additionalProperties": false,
       "properties": {
@@ -74,6 +84,12 @@
         "type": "string"
        },
        "from": {
+        "type": "string"
+       },
+       "from_end": {
+        "type": "string"
+       },
+       "from_side": {
         "type": "string"
        },
        "height": {
@@ -104,6 +120,12 @@
         "type": "string"
        },
        "to": {
+        "type": "string"
+       },
+       "to_end": {
+        "type": "string"
+       },
+       "to_side": {
         "type": "string"
        },
        "width": {
@@ -152,6 +174,12 @@
        "from": {
         "type": "string"
        },
+       "from_end": {
+        "type": "string"
+       },
+       "from_side": {
+        "type": "string"
+       },
        "height": {
         "type": "number"
        },
@@ -180,6 +208,12 @@
         "type": "string"
        },
        "to": {
+        "type": "string"
+       },
+       "to_end": {
+        "type": "string"
+       },
+       "to_side": {
         "type": "string"
        },
        "width": {

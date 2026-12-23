@@ -4,6 +4,9 @@ export const COLORS = ["gray", "red", "orange", "yellow", "green", "blue", "purp
 export type Color = (typeof COLORS)[number];
 export const SHAPES = ["rectangle", "ellipse", "diamond"] as const;
 export type Shape = (typeof SHAPES)[number];
+export const SIDES = ["top", "right", "bottom", "left"] as const;
+export type Side = (typeof SIDES)[number];
+export type End = "none" | "arrow";
 export type Kind = "text" | "sticky" | "shape" | "group" | "image" | "card" | "arrow";
 
 export type El = {
@@ -19,6 +22,10 @@ export type El = {
   parent?: string;
   from?: string;
   to?: string;
+  from_side?: Side; // absent: the nearest
+  to_side?: Side;
+  from_end?: End; // absent: none
+  to_end?: End; // absent: arrow
   artifact_id?: string;
   object_id?: string;
   revision?: number;
@@ -55,7 +62,7 @@ const SIZE: Record<Kind, { w: number; h: number }> = {
 
 export const NAME: Record<Kind, string> = { text: "Text", sticky: "Sticky note", shape: "Shape", group: "Group", image: "Image", card: "Card", arrow: "Connector" };
 
-const FIELDS = ["id", "kind", "x", "y", "width", "height", "text", "shape", "color", "parent", "from", "to", "artifact_id", "object_id", "revision", "section"] as const;
+const FIELDS = ["id", "kind", "x", "y", "width", "height", "text", "shape", "color", "parent", "from", "to", "from_side", "to_side", "from_end", "to_end", "artifact_id", "object_id", "revision", "section"] as const;
 
 // The element as the server stores it: fields in one order, empty ones left out.
 export function clean(e: El): El {
@@ -90,13 +97,35 @@ export function imageSize(w: number, h: number): { width: number; height: number
   return { width: size(w * k), height: size(h * k) };
 }
 
-// The batch that turns base into draft: changed or new elements, and removed IDs.
+// Draws ids above the rest, in their order; IDs that are not in els are ignored.
+export function raise(els: El[], ids: string[]): El[] {
+  const byId = new Map(els.map((e) => [e.id, e]));
+  const up = ids.flatMap((id) => byId.get(id) ?? []);
+  const set = new Set(ids);
+  return [...els.filter((e) => !set.has(e.id)), ...up];
+}
+
+// Moves elements, and the members of any group among them, above or below everything else. The same array when they
+// are already there.
+export function restack(els: El[], ids: Iterable<string>, to: "front" | "back"): El[] {
+  const set = new Set([...ids, ...pick(els, ids).map((e) => e.id)]);
+  const [moved, rest] = [els.filter((e) => set.has(e.id)), els.filter((e) => !set.has(e.id))];
+  const out = to === "front" ? [...rest, ...moved] : [...moved, ...rest];
+  return out.every((e, i) => e === els[i]) ? els : out;
+}
+
+// The batch that turns base into draft: changed or new elements, removed IDs and, when the order is not what those
+// leave, the IDs to bring to the front.
 export function diff(base: El[], draft: El[]) {
   const before = new Map(base.map((e) => [e.id, e]));
   const ids = new Set(draft.map((e) => e.id));
+  const order = [...base.filter((e) => ids.has(e.id)), ...draft.filter((e) => !before.has(e.id))];
+  let kept = 0; // how much of the draft's start is already in order: the rest goes to the front
+  for (const e of order) if (e.id === draft[kept]?.id) kept++;
   return {
     upsert: draft.filter((e) => !same(before.get(e.id), e)).map(clean),
     delete: base.filter((e) => !ids.has(e.id)).map((e) => e.id),
+    front: draft.slice(kept).map((e) => e.id),
   };
 }
 
@@ -116,7 +145,7 @@ export const remove = (els: El[], ids: Iterable<string>) => {
 // Re-applies the changes from base to mine on top of theirs. Mine wins where both sides changed the same element;
 // clashes counts those elements.
 export function rebase(base: El[], mine: El[], theirs: El[]) {
-  const { upsert, delete: del } = diff(base, mine);
+  const { upsert, delete: del, front } = diff(base, mine);
   const before = new Map(base.map((e) => [e.id, e]));
   const after = new Map(theirs.map((e) => [e.id, e]));
   const changedByThem = (id: string) => (before.has(id) ? !same(before.get(id), after.get(id)) : after.has(id));
@@ -125,7 +154,7 @@ export function rebase(base: El[], mine: El[], theirs: El[]) {
   const up = new Map(upsert.map((e) => [e.id, e]));
   const out = theirs.filter((e) => !gone.has(e.id)).map((e) => up.get(e.id) ?? e);
   for (const e of upsert) if (!after.has(e.id)) out.push(e);
-  return { elements: tidy(out), clashes };
+  return { elements: tidy(raise(out, front)), clashes };
 }
 
 // Moves ids, and the children of any group among them, by (dx, dy) from their positions in els.
@@ -206,6 +235,8 @@ export function parseElements(raw: unknown): El[] | null {
     if (el.kind === "card" && !el.object_id) continue;
     if (el.kind === "shape" && !SHAPES.includes(el.shape!)) el.shape = "rectangle";
     if (el.color && !COLORS.includes(el.color)) delete el.color;
+    for (const f of ["from_side", "to_side"] as const) if (el[f] && !SIDES.includes(el[f])) delete el[f];
+    for (const f of ["from_end", "to_end"] as const) if (el[f] && el[f] !== "none" && el[f] !== "arrow") delete el[f];
     if (el.text) el.text = el.text.slice(0, LIMITS.text);
     if (el.kind !== "arrow") {
       const b = box(el);
@@ -337,6 +368,47 @@ export function arrowPoints(a: Box, b: Box) {
   const ta = edge(a);
   const tb = edge(b);
   return { x1: ca.x + dx * ta, y1: ca.y + dy * ta, x2: cb.x - dx * tb, y2: cb.y - dy * tb };
+}
+
+type Point = { x: number; y: number };
+const NORMAL: Record<Side, Point> = { top: { x: 0, y: -1 }, right: { x: 1, y: 0 }, bottom: { x: 0, y: 1 }, left: { x: -1, y: 0 } };
+
+// How a connector is drawn: a straight line between the nearest edges, or, once a side is fixed, a curve that leaves
+// and arrives square to its sides. mid is where its label goes; points outline it.
+export function arrowShape(a: Box, b: Box, from?: Side, to?: Side): { d: string; mid: Point; points: Point[] } {
+  if (!from && !to) {
+    const { x1, y1, x2, y2 } = arrowPoints(a, b);
+    return { d: `M${x1} ${y1}L${x2} ${y2}`, mid: { x: (x1 + x2) / 2, y: (y1 + y2) / 2 }, points: [{ x: x1, y: y1 }, { x: x2, y: y2 }] };
+  }
+  const facing = (one: Box, other: Box): Side => {
+    const dx = other.x + other.w / 2 - (one.x + one.w / 2);
+    const dy = other.y + other.h / 2 - (one.y + one.h / 2);
+    return Math.abs(dx) * one.h >= Math.abs(dy) * one.w ? (dx >= 0 ? "right" : "left") : dy >= 0 ? "bottom" : "top";
+  };
+  const [n, m] = [NORMAL[from ?? facing(a, b)], NORMAL[to ?? facing(b, a)]];
+  const on = (o: Box, v: Point) => ({ x: o.x + (o.w * (1 + v.x)) / 2, y: o.y + (o.h * (1 + v.y)) / 2 });
+  const [p, q] = [on(a, n), on(b, m)];
+  const reach = clamp(Math.hypot(q.x - p.x, q.y - p.y) / 2, 24, 160);
+  const [c, d] = [{ x: p.x + n.x * reach, y: p.y + n.y * reach }, { x: q.x + m.x * reach, y: q.y + m.y * reach }];
+  const at = (t: number): Point => {
+    const u = 1 - t;
+    const mix = (k: "x" | "y") => u ** 3 * p[k] + 3 * u * u * t * c[k] + 3 * u * t * t * d[k] + t ** 3 * q[k];
+    return { x: mix("x"), y: mix("y") };
+  };
+  return { d: `M${p.x} ${p.y}C${c.x} ${c.y} ${d.x} ${d.y} ${q.x} ${q.y}`, mid: at(0.5), points: Array.from({ length: 9 }, (_, i) => at(i / 8)) };
+}
+
+// Everything drawn: the elements, and the connectors that curve beyond them.
+export function extent(els: El[]): Box | null {
+  const b = bounds(els);
+  if (!b) return null;
+  const byId = new Map(els.map((e) => [e.id, e]));
+  const points = els.flatMap((e) => {
+    const [from, to] = [byId.get(e.from ?? ""), byId.get(e.to ?? "")];
+    return e.kind === "arrow" && from && to ? arrowShape(box(from), box(to), e.from_side, e.to_side).points : [];
+  });
+  const [x, y] = [Math.min(b.x, ...points.map((p) => p.x)), Math.min(b.y, ...points.map((p) => p.y))];
+  return { x, y, w: Math.max(b.x + b.w, ...points.map((p) => p.x)) - x, h: Math.max(b.y + b.h, ...points.map((p) => p.y)) - y };
 }
 
 export const slug = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "canvas";

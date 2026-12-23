@@ -1009,6 +1009,49 @@ try {
   check(kept && uploads() === uploaded0 + 5, "the discarded draft's upload stays in the project");
   await back(A.page);
   record("markdown-media", { staged_before_consent: ["drop", "paste", "file chooser"], cancelled_uploads: 0, private_ack_required: true, uploads: uploads() - uploaded0, links: "attachments/<sha256>/<name>", short_form: "attachments/berth-map.png", preview_and_read: { images: 2, audio: 2, video: 1, autoplay: 0, media_src: "blob:" }, wav_duration_s: wavDuration, external_image_loaded: false, note_listed_to_client: false, attachments_listed_to_client: true, discarded_draft_upload_kept: kept });
+
+  // Layers and connector ends, then an image dropped where it should land; a new revision keeps all three.
+  await section(A.page, "Documents");
+  await open(A.page, CANVAS);
+  await A.page.getByRole("button", { name: "Edit canvas" }).click();
+  await editor.getByRole("button", { name: "Fit to content" }).click();
+  await sticky.click();
+  await inspector.getByRole("button", { name: "Bring to front" }).click();
+  await editor.getByRole("button", { name: /^Connector from/ }).focus();
+  await inspector.getByRole("combobox", { name: "Start" }).selectOption("Bottom");
+  await inspector.getByRole("combobox", { name: "End" }).selectOption("Bottom");
+  await inspector.getByRole("checkbox", { name: "Arrowhead at the start" }).check();
+  await shot(A.page, "desktop-canvas-connector");
+  const target = await board.boundingBox();
+  const dropAt = { x: Math.round(target.x + 120), y: Math.round(target.y + target.height - 120) };
+  const taken0 = await editor.locator(".board-stage").evaluate((el, [b64, at]) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], "dropped-map.png", { type: "image/png" }));
+    const e = new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true, clientX: at.x, clientY: at.y });
+    el.dispatchEvent(e);
+    return e.defaultPrevented;
+  }, [pngFile.bytes.toString("base64"), dropAt]);
+  check(taken0, "the browser does not handle the drop on the canvas");
+  const place = editor.getByRole("region", { name: `Upload to ${TITLE}?` });
+  await place.waitFor();
+  await shot(A.page, "desktop-canvas-upload");
+  await place.getByRole("button", { name: "Upload and place" }).click();
+  const placed = editor.getByRole("button", { name: "Image: dropped-map.png" });
+  await placed.locator("image").waitFor();
+  const pb = await placed.locator("image").boundingBox();
+  check(Math.abs(pb.x + pb.width / 2 - dropAt.x) < 3 && Math.abs(pb.y + pb.height / 2 - dropAt.y) < 3, `the image lands where it was dropped ${JSON.stringify([pb, dropAt])}`);
+  check(Math.abs(pb.width / pb.height - pngFile.bytes.readUInt32BE(16) / pngFile.bytes.readUInt32BE(20)) < 0.05, "the image keeps its proportions");
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await canvasState.filter({ hasText: "Saved as r6." }).waitFor();
+  els = (await owner("GET", `/projects/${PROJECT}/objects/${canvasId}/canvas`)).canvas.elements;
+  const link = els.find((e) => e.kind === "arrow");
+  check(els.at(-2).id === sEl.id && els.at(-1).kind === "image", `order ${els.map((e) => e.id)}`);
+  check(link.from_side === "bottom" && link.to_side === "bottom" && link.from_end === "arrow" && !link.to_end, `connector ${JSON.stringify(link)}`);
+  record("canvas-layers", { front: true, connector_sides: true, image_dropped: true, saved: 6 });
+  await editor.getByRole("button", { name: "Done", exact: true }).click();
+  await A.page.getByRole("heading", { level: 1, name: CANVAS }).waitFor();
+  await back(A.page);
+
   }
 
   // 14b. Global memory: the owner writes it in the UI; the client reads it over MCP only while its access

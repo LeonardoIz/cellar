@@ -110,6 +110,8 @@ const ICON: Record<string, ReactNode> = {
   bottom: <><path d="M2 13.5h12" /><rect x="3.5" y="3" width="3" height="8" /><rect x="9.5" y="6" width="3" height="5" /></>,
   spreadX: <><path d="M2.5 2v12M13.5 2v12" /><rect x="6" y="4.5" width="4" height="7" /></>,
   spreadY: <><path d="M2 2.5h12M2 13.5h12" /><rect x="4.5" y="6" width="7" height="4" /></>,
+  front: <><rect x="2" y="2" width="8" height="8" rx="1" fill="currentColor" /><path d="M12.5 6.5h1v7h-7v-1" /></>,
+  back: <><rect x="6" y="6" width="8" height="8" rx="1" fill="currentColor" /><path d="M3.5 9.5h-1v-7h7v1" /></>,
   delete: <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 9h5.6l.7-9" />,
   zoomOut: <><circle cx="7" cy="7" r="5" /><path d="m11 11 3 3M5 7h4" /></>,
   zoomIn: <><circle cx="7" cy="7" r="5" /><path d="m11 11 3 3M5 7h4M7 5v4" /></>,
@@ -132,7 +134,7 @@ const EXPORT_CSS =
   ".cv-ink{fill:#1c1917}.cv-muted{fill:#78716c}.cv-surface{fill:#ffffff}.cv-line{stroke:#918b86}.cv-arrow{stroke:#78716c;fill:none}.cv-head{fill:#78716c}.cv-label{fill:#ffffff}text{font-family:ui-sans-serif,system-ui,sans-serif}";
 
 export function exportSvg(svg: SVGSVGElement, els: El[]) {
-  const b = M.bounds(els) ?? { x: 0, y: 0, w: 200, h: 120 };
+  const b = M.extent(els) ?? { x: 0, y: 0, w: 200, h: 120 };
   const pad = 40;
   const [x, y, w, h] = [b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2];
   const out = svg.cloneNode(true) as SVGSVGElement;
@@ -226,13 +228,12 @@ function Item({ e, byId, info, api, projectId, head }: { e: El; byId: Map<string
       const from = e.from ? byId.get(e.from) : undefined;
       const to = e.to ? byId.get(e.to) : undefined;
       if (!from || !to) return null;
-      const pt = M.arrowPoints(M.box(from), M.box(to));
-      const mx = (pt.x1 + pt.x2) / 2;
-      const my = (pt.y1 + pt.y2) / 2;
+      const { d, mid: { x: mx, y: my } } = M.arrowShape(M.box(from), M.box(to), e.from_side, e.to_side);
+      const tip = `url(#${head})`;
       return (
         <>
-          <line {...pt} stroke="transparent" strokeWidth={16} />
-          <line {...pt} className={pal ? undefined : "cv-arrow"} stroke={pal?.stroke} strokeWidth={2} markerEnd={`url(#${head})`} fill="none" />
+          <path d={d} stroke="transparent" strokeWidth={16} fill="none" />
+          <path d={d} className={pal ? undefined : "cv-arrow"} stroke={pal?.stroke} strokeWidth={2} markerStart={e.from_end === "arrow" ? tip : undefined} markerEnd={e.to_end === "none" ? undefined : tip} fill="none" />
           {e.text && (
             <>
               <rect x={mx - Math.min(e.text.length, 30) * 3.6 - 6} y={my - 11} width={Math.min(e.text.length, 30) * 7.2 + 12} height={22} rx={4} className="cv-surface cv-label" />
@@ -392,7 +393,7 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
   };
   function fit() {
     const { w, h } = stageSize();
-    const b = M.bounds(elements);
+    const b = M.extent(elements);
     if (!b) return setView({ x: w / 2, y: h / 2, zoom: 1 });
     const zoom = Math.min(1.5, Math.max(ZOOM.min, Math.min((w - 80) / b.w, (h - 80) / b.h)));
     setView({ zoom, x: w / 2 - (b.x + b.w / 2) * zoom, y: h / 2 - (b.y + b.h / 2) * zoom });
@@ -534,8 +535,7 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
     if (e.kind !== "arrow") return M.box(e);
     const [from, to] = [byId.get(e.from ?? ""), byId.get(e.to ?? "")];
     if (!from || !to) return null;
-    const pt = M.arrowPoints(M.box(from), M.box(to));
-    return { x: (pt.x1 + pt.x2) / 2, y: (pt.y1 + pt.y2) / 2, w: 0, h: 0 };
+    return { ...M.arrowShape(M.box(from), M.box(to), e.from_side, e.to_side).mid, w: 0, h: 0 };
   }
 
   function center() {
@@ -574,6 +574,11 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
     if (!groups.length) return;
     change(M.remove(elements, groups));
     setSel(elements.filter((e) => e.parent && groups.includes(e.parent)).map((e) => e.id));
+  }
+  function restack(to: "front" | "back") {
+    const next = M.restack(elements, selected, to);
+    if (next !== elements) change(next);
+    if (selected.length) setNote(to === "front" ? "Brought to the front." : "Sent to the back.");
   }
   function finishConnect(from: string, to: string) {
     const r = M.connect(elements, from, to);
@@ -734,6 +739,8 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
     else if (e.key === "0" && !mod) fit();
     else if (!editable) handled = false;
     else if (e.key === "Delete" || e.key === "Backspace") del();
+    else if (e.key === "]") restack("front");
+    else if (e.key === "[") restack("back");
     else if (mod && e.key.toLowerCase() === "a") setSel(elements.map((x) => x.id));
     else if (e.key === "Enter" && focused) {
       if (connecting) finishConnect(connecting, focused);
@@ -875,7 +882,7 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
                 if (e.kind === "arrow") {
                   const a = e.from && byId.get(e.from);
                   const b = e.to && byId.get(e.to);
-                  return a && b ? <line key={`s-${e.id}`} {...M.arrowPoints(M.box(a), M.box(b))} className="cv-ui cv-sel" strokeWidth={6} strokeOpacity={0.25} /> : null;
+                  return a && b ? <path key={`s-${e.id}`} d={M.arrowShape(M.box(a), M.box(b), e.from_side, e.to_side).d} className="cv-ui cv-sel" strokeWidth={6} strokeOpacity={0.25} /> : null;
                 }
                 const b = M.box(e);
                 const r = 7 / view.zoom;
@@ -900,7 +907,7 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
         )}
         <p id={`${uid}-help`} hidden>
           {editable
-            ? "Tab moves between elements. Arrow keys move the selection, Shift for small steps, Alt resizes. Shift+Space adds the focused element to the selection. Enter edits its text and Escape leaves it, Delete removes the selection. Control or Command with C, X and V copies, cuts and pastes, and with D duplicates. Plus, minus and 0 zoom and fit."
+            ? "Tab moves between elements. Arrow keys move the selection, Shift for small steps, Alt resizes. Shift+Space adds the focused element to the selection. Enter edits its text and Escape leaves it, Delete removes the selection. Control or Command with C, X and V copies, cuts and pastes, and with D duplicates. The right and left square brackets bring the selection to the front and send it to the back. Plus, minus and 0 zoom and fit."
             : "Arrow keys pan. Plus, minus and 0 zoom and fit."}
         </p>
 
@@ -966,6 +973,7 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
             onDelete={del}
             onUngroup={ungroup}
             arrangeable={M.units(elements, selected).length}
+            onRestack={restack}
             onAlign={(how) => change(M.align(elements, selected, how))}
             onDistribute={(axis) => change(M.distribute(elements, selected, axis))}
           />
@@ -980,7 +988,7 @@ const TEXT_LABEL: Record<M.Kind, string> = { text: "Text", sticky: "Text", shape
 
 const ALIGN: [M.Align, string][] = [["left", "Align left"], ["center", "Align centers"], ["right", "Align right"], ["top", "Align top"], ["middle", "Align middles"], ["bottom", "Align bottom"]];
 
-function Inspector({ els, info, textBox, onPatch, onDelete, onUngroup, arrangeable, onAlign, onDistribute }: {
+function Inspector({ els, info, textBox, onPatch, onDelete, onUngroup, arrangeable, onRestack, onAlign, onDistribute }: {
   els: El[];
   info?: CardInfo;
   textBox: RefObject<HTMLTextAreaElement | null>;
@@ -988,6 +996,7 @@ function Inspector({ els, info, textBox, onPatch, onDelete, onUngroup, arrangeab
   onDelete: () => void;
   onUngroup: () => void;
   arrangeable: number; // how many parts of the selection move on their own
+  onRestack: (to: "front" | "back") => void;
   onAlign: (how: M.Align) => void;
   onDistribute: (axis: "x" | "y") => void;
 }) {
@@ -1040,11 +1049,34 @@ function Inspector({ els, info, textBox, onPatch, onDelete, onUngroup, arrangeab
           ))}
         </fieldset>
       )}
-      {arrangeable > 1 && (
+      {one?.kind === "arrow" && (["from", "to"] as const).map((end) => {
+        const name = end === "from" ? "Start" : "End";
+        const pointed = end === "from" ? one.from_end === "arrow" : one.to_end !== "none";
+        return (
+          <div key={end} className="arrow-end">
+            <label htmlFor={`${end}-${one.id}`}>{name}</label>
+            <select id={`${end}-${one.id}`} value={one[`${end}_side`] ?? ""} onChange={(e) => onPatch(ids, { [`${end}_side`]: e.target.value || undefined })}>
+              <option value="">Nearest side</option>
+              {M.SIDES.map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
+            </select>
+            <label className="arrow-tip">
+              <input type="checkbox" aria-label={`Arrowhead at the ${name.toLowerCase()}`} checked={pointed} onChange={(e) => onPatch(ids, end === "from" ? { from_end: e.target.checked ? "arrow" : undefined } : { to_end: e.target.checked ? undefined : "none" })} />
+              Arrowhead
+            </label>
+          </div>
+        );
+      })}
+      {arrangeable > 0 && (
         <div className="arrange" role="group" aria-label="Arrange">
-          {ALIGN.map(([how, label]) => <Tool key={how} icon={how} label={label} onClick={() => onAlign(how)} />)}
-          <Tool icon="spreadX" label="Distribute horizontally" onClick={() => onDistribute("x")} disabled={arrangeable < 3} />
-          <Tool icon="spreadY" label="Distribute vertically" onClick={() => onDistribute("y")} disabled={arrangeable < 3} />
+          <Tool icon="front" label="Bring to front" shortcut="]" onClick={() => onRestack("front")} />
+          <Tool icon="back" label="Send to back" shortcut="[" onClick={() => onRestack("back")} />
+          {arrangeable > 1 && (
+            <>
+              {ALIGN.map(([how, label]) => <Tool key={how} icon={how} label={label} onClick={() => onAlign(how)} />)}
+              <Tool icon="spreadX" label="Distribute horizontally" onClick={() => onDistribute("x")} disabled={arrangeable < 3} />
+              <Tool icon="spreadY" label="Distribute vertically" onClick={() => onDistribute("y")} disabled={arrangeable < 3} />
+            </>
+          )}
         </div>
       )}
       <div className="actions">

@@ -6,6 +6,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor v
 
 - Canvas: write directly on an element, copy, cut, paste and duplicate, select an area, align and distribute, and snap to neighbours while dragging.
 - Canvas: paste, drop or upload images, which become artifacts after you agree. A placed image keeps its proportions.
+- Canvas: bring to front and send to back, and connectors with fixed sides and an arrowhead at either end. In the API and over MCP, a change accepts `front`, and an arrow accepts `from_side`, `to_side`, `from_end` and `to_end`.
 - The wheel zooms the map on Home without holding Ctrl.
 
 ## 0.1.0 - 2026-12-23
