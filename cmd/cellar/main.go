@@ -341,7 +341,16 @@ func export(ctx context.Context, dir, out string, opt bundle.Options, stdout io.
 	}
 	fmt.Fprintf(stdout, "Exported project %s (%s) to %s: %d objects, %d revisions, %d artifacts, %d artifact revisions, %d blobs (%d bytes)\n",
 		sum.Project.Slug, sum.Project.ID, out, sum.Objects, sum.Revisions, sum.Artifacts, sum.ArtifactRevisions, sum.Blobs, sum.BlobBytes)
+	externalNotice(stdout, sum.External)
 	return nil
+}
+
+// externalNotice says that a bundle cites entries it does not have.
+func externalNotice(w io.Writer, n int) {
+	if n > 0 {
+		fmt.Fprintf(w, "Notice: it cites %d %s of other projects, which are not in the bundle. Where it is imported, those citations keep the title and the project's name but cannot be opened.\n",
+			n, map[bool]string{true: "entry", false: "entries"}[n == 1])
+	}
 }
 
 // backupData copies an existing data directory, which it never creates or migrates, while the server may run.
@@ -379,6 +388,7 @@ func verifyBundle(ctx context.Context, dir string, stdout io.Writer) error {
 	fmt.Fprintf(stdout, "Verified bundle of project %s (%s) in %s: notes %s, %d objects, %d revisions, %d artifacts, %d artifact revisions, %d blobs (%d bytes)\n",
 		s.Project.Slug, s.Project.ID, dir, map[bool]string{true: "included", false: "excluded"}[b.Manifest.IncludeNotes],
 		s.Objects, s.Revisions, s.Artifacts, s.ArtifactRevisions, s.Blobs, s.BlobBytes)
+	externalNotice(stdout, s.External)
 	return nil
 }
 
@@ -414,6 +424,7 @@ func importBundle(ctx context.Context, dir, in string, opt bundle.ImportOptions,
 	}
 	fmt.Fprintf(stdout, "%s project %s (%s) from %s: %d new objects, %d new revisions, %d new artifacts, %d new artifact revisions, %d new blobs (%d bytes), %d provenance clients\n",
 		verb, sum.Project.Slug, sum.Project.ID, in, sum.Objects, sum.Revisions, sum.Artifacts, sum.ArtifactRevisions, sum.Blobs, sum.BlobBytes, sum.Principals)
+	externalNotice(stdout, b.Summary.External)
 	return nil
 }
 

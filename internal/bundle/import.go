@@ -80,6 +80,9 @@ func CheckImport(b *Bundle, opt ImportOptions) error {
 // appended only to objects and artifacts without local revisions since. Nothing is
 // deleted when the bundle omits it, so repeating an import changes nothing.
 //
+// Entries of other projects that the source cited did not travel. Their citations keep the
+// title and the name of the project, as when a cited project is deleted for good.
+//
 // Blobs are stored and verified under the store's shared lock, held until the single
 // database transaction commits. On failure nothing logical is written; stored blobs
 // stay unreferenced until blob collection removes them.
@@ -267,6 +270,9 @@ func (im *importer) run(slug string) error {
 			work = append(work, pending{local, o, from})
 		}
 	}
+	if err := im.externals(); err != nil {
+		return err
+	}
 	for _, w := range work {
 		for _, r := range w.o.Revisions[w.from:] {
 			body, err := im.b.ReadBody(im.ctx, w.o.ID, r.Revision)
@@ -453,6 +459,61 @@ func (im *importer) target(kind, sourceID string, fps [][]byte, currentQuery str
 			kind, sourceID, current, imported)
 	}
 	return local, imported, nil
+}
+
+// externals gives the cited entries of other projects a row without text, in a project that
+// only has a name: what core leaves of a project deleted for good. Those of an earlier import
+// are used again, and gain the revisions cited since.
+func (im *importer) externals() error {
+	projects := map[string]string{} // source project ID → the local one
+	for _, x := range im.b.Manifest.External {
+		last := x.Revisions[len(x.Revisions)-1].Revision
+		var local string
+		var ours bool
+		err := im.tx.QueryRowContext(im.ctx, `SELECT i.local_id, o.purged_at IS NOT NULL AND p.purged_at IS NOT NULL
+			FROM import_ids i JOIN objects o ON o.id = i.local_id JOIN projects p ON p.id = o.project_id
+			WHERE i.project_id = ? AND i.kind = 'object' AND i.source_id = ?`, im.projectID, x.ID).Scan(&local, &ours)
+		switch {
+		case err == nil && !ours:
+			return conflict("object %s was imported before as part of this project", x.ID)
+		case err == nil:
+			if _, err := im.tx.ExecContext(im.ctx, `UPDATE objects SET current_revision = max(current_revision, ?) WHERE id = ?`, last, local); err != nil {
+				return err
+			}
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		default:
+			project := projects[x.ProjectID]
+			if project == "" {
+				if project, err = core.NewID(); err != nil {
+					return err
+				}
+				if _, err := im.tx.ExecContext(im.ctx, `INSERT INTO projects (id, slug, name, created_at, trashed_at, trashed_by, purged_at)
+					VALUES (?1, ?1, ?2, ?3, ?3, ?4, ?3)`, project, x.Project, im.now, im.owner); err != nil {
+					return err
+				}
+				projects[x.ProjectID] = project
+			}
+			if local, err = core.NewID(); err != nil {
+				return err
+			}
+			if _, err := im.tx.ExecContext(im.ctx, `INSERT INTO objects (id, project_id, type, current_revision, created_by, created_at, purged_at)
+				VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)`, local, project, x.Type, last, im.owner, im.now); err != nil {
+				return err
+			}
+			if err := im.mapID("object", x.ID, local); err != nil {
+				return err
+			}
+		}
+		for _, r := range x.Revisions {
+			if _, err := im.tx.ExecContext(im.ctx, `INSERT INTO revisions (object_id, revision, action, removed, title, body, fields, author_id, created_at)
+				VALUES (?, ?, 'update', 0, ?, '', '{}', ?, ?) ON CONFLICT DO NOTHING`, local, r.Revision, r.Title, im.owner, im.now); err != nil {
+				return err
+			}
+		}
+		im.objects[x.ID] = local
+	}
+	return nil
 }
 
 func (im *importer) mapID(kind, sourceID, local string) error {

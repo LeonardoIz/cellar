@@ -90,7 +90,7 @@ export function ReferencePicker({ api, projectId, sourceType, refs, onChange, di
                 <p className="ref-meta">
                   <span>Cited r{r.cited_revision}</span>
                   {r.outdated && !r.removed && <span className="flag">Newer revision exists</span>}
-                  {r.removed && <span className="flag">{r.purged ? "Deleted for good" : "In the trash"}</span>}
+                  {r.removed && <span className="flag">{r.purged ? (r.project_id ? "Not available" : "Deleted for good") : "In the trash"}</span>}
                   <button
                     type="button"
                     className="link"

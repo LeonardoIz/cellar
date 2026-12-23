@@ -2,11 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the API or the MCP operations.
 
-## 0.3.0 - Unreleased
+## 0.3.0 - 2026-12-23
 
 - Entries and canvas cards can cite entries of other projects. In a note, write `[[slug:Title]]`. References name the project, over MCP and in the API too, with `project_id`, `project` and `project_slug`.
 - **Cited by** lists the entries that cite one, from every project. Over MCP it is `citations.list`, and in the API `GET …/objects/{object}/citations`.
-- A project that has cited another cannot be exported as a bundle, because a bundle holds a single project. Backups hold everything, as before.
+- A bundle of a project that cites others does not include what it cites. After an import, those citations keep the title and the name of the project. 0.2.0 cannot import such a bundle.
 - Deleting for good a project that others cite keeps its name and the titles they cite.
 - A canvas with an image whose artifact was deleted can be edited again. Before, every change failed until the image was removed.
 - A project with such a canvas can be imported from its bundle. Before, the export worked but `verify-bundle` and `import` refused the result. Bundles already exported work too.

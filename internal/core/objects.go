@@ -89,7 +89,8 @@ type Reference struct {
 	CurrentRevision int    `json:"current_revision"`
 	Outdated        bool   `json:"outdated"`
 	Removed         bool   `json:"removed"`
-	// Purged says that the target was deleted for good: only its title remains.
+	// Purged says that the target was deleted for good, or belongs to a project that did not
+	// come along when this one was imported: only its title remains.
 	Purged bool `json:"purged,omitempty"`
 	ForeignProject
 }

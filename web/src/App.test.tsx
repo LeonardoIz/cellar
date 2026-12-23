@@ -4677,6 +4677,12 @@ test("the reference picker cites from another project, and a cited project in th
   await user.click(await screen.findByRole("button", { name: "Open r1" }));
   expect(await screen.findByText("The project Pier repairs is in the trash.")).toBeTruthy();
   expect(within(detailPane()).getByRole("heading", { level: 1, name: "Close the pier" })).toBeTruthy();
+  Object.assign(ref, { removed: true, purged: true, project_slug: "" }); // as after an import without that project
+  cleanup();
+  await signIn();
+  expect(await screen.findByText("Not available")).toBeTruthy();
+  expect(within(detailPane()).getByText("in Pier repairs")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Open r1" })).toBeNull();
 });
 
 test("a private note may link a private note and an unpinned [[link]] renders as text", async () => {
