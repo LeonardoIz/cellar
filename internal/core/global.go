@@ -129,7 +129,10 @@ func (s *Service) CreateGlobal(ctx context.Context, actor Principal, idemKey str
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO global_revisions (entry_id, revision, action, removed, title, body, description, author_id, created_at)
 			VALUES (?, 1, 'create', 0, ?, ?, ?, ?, ?)`, id, strings.TrimSpace(d.Title), d.Body, d.Description, actor.ID, now)
-		return id, 1, err
+		if err != nil {
+			return "", 0, err
+		}
+		return id, 1, reindexGlobal(ctx, tx, id)
 	})
 }
 
@@ -314,7 +317,24 @@ func globalHead(ctx context.Context, tx *sql.Tx, entryID string, expected int) (
 }
 
 func setGlobalCurrent(ctx context.Context, tx *sql.Tx, entryID string, rev int) error {
-	_, err := tx.ExecContext(ctx, `UPDATE global_entries SET current_revision = ? WHERE id = ?`, rev, entryID)
+	if _, err := tx.ExecContext(ctx, `UPDATE global_entries SET current_revision = ? WHERE id = ?`, rev, entryID); err != nil {
+		return err
+	}
+	return reindexGlobal(ctx, tx, entryID)
+}
+
+// reindexGlobal makes global_fts match the current revision of an entry, in the transaction
+// that wrote it. Removed entries stay out. A skill's description is indexed with its body.
+// shortcut: deleting by entry_id reads the whole index; give entries an integer key, as
+// search_docs does, if Global grows large enough to slow its writes.
+func reindexGlobal(ctx context.Context, tx *sql.Tx, entryID string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM global_fts WHERE entry_id = ?`, entryID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO global_fts (entry_id, title, body)
+		SELECT e.id, r.title, CASE r.description WHEN '' THEN r.body ELSE r.description || char(10) || r.body END
+		FROM global_entries e JOIN global_revisions r ON r.entry_id = e.id AND r.revision = e.current_revision
+		WHERE e.id = ? AND r.removed = 0`, entryID)
 	return err
 }
 

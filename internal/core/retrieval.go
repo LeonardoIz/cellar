@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -194,6 +195,10 @@ type SearchHit struct {
 	CreatedAt time.Time `json:"created_at"`
 	// Historical marks a superseded entry.
 	Historical bool `json:"historical,omitempty"`
+	// ForeignProject and Global are set only by SearchAll: the project of a hit, or
+	// that it is a Global entry, whose Type is its kind.
+	ForeignProject
+	Global bool `json:"global,omitempty"`
 }
 
 // SearchResult lists hits best first and the search modes that produced them.
@@ -211,19 +216,122 @@ func (s *Service) Search(ctx context.Context, actor Principal, projectRef, query
 	return s.search(ctx, actor, projectRef, query, limit, nil)
 }
 
-func (s *Service) search(ctx context.Context, actor Principal, projectRef, query string, limit int, r SemanticRanker) (SearchResult, error) {
+// searchArgs checks a search's query and limit, where 0 means the default.
+func searchArgs(query string, limit int) ([]string, int, error) {
 	if limit == 0 {
 		limit = defaultSearchLimit
 	}
 	if limit < 1 || limit > maxSearchLimit {
-		return SearchResult{}, fmt.Errorf("%w: limit must be 1-%d", ErrInvalid, maxSearchLimit)
+		return nil, 0, fmt.Errorf("%w: limit must be 1-%d", ErrInvalid, maxSearchLimit)
 	}
 	if len(query) > maxQueryBytes || !utf8.ValidString(query) {
-		return SearchResult{}, fmt.Errorf("%w: query must be valid UTF-8 of at most %d bytes", ErrInvalid, maxQueryBytes)
+		return nil, 0, fmt.Errorf("%w: query must be valid UTF-8 of at most %d bytes", ErrInvalid, maxQueryBytes)
 	}
 	phrases := queryPhrases(query)
 	if len(phrases) == 0 {
-		return SearchResult{}, fmt.Errorf("%w: query needs at least one letter or digit", ErrInvalid)
+		return nil, 0, fmt.Errorf("%w: query needs at least one letter or digit", ErrInvalid)
+	}
+	return phrases, limit, nil
+}
+
+// The two halves of SearchAll, each driven by its full-text index. CROSS JOIN keeps SQLite
+// from reading every entry first and matching them one by one.
+const (
+	searchProjectsSQL = `SELECT m.object_id, m.type, o.current_revision, r.title, r.body, r.created_at, a.id, a.name, a.kind, ` + historicalColumn + `,
+			m.project_id, m.name, m.slug
+		FROM (SELECT d.object_id, d.type, p.id AS project_id, p.name, p.slug, d.id, bm25(search_fts, 4.0, 1.0) AS score
+			FROM search_fts CROSS JOIN search_docs d ON d.id = search_fts.rowid CROSS JOIN projects p ON p.id = d.project_id
+			WHERE search_fts MATCH ?3 AND ` + canSee + ` AND (d.type <> 'note' OR ?1 = 'owner')
+			ORDER BY score, d.id LIMIT ?4) m
+		JOIN objects o ON o.id = m.object_id
+		JOIN revisions r ON r.object_id = o.id AND r.revision = o.current_revision
+		JOIN principals a ON a.id = r.author_id
+		ORDER BY m.score, m.id`
+	searchGlobalSQL = `SELECT e.id, e.kind, e.current_revision, r.title, m.body, r.created_at, a.id, a.name, a.kind, 0, '', '', ''
+		FROM (SELECT entry_id, body, bm25(global_fts, 0.0, 4.0, 1.0) AS score
+			FROM global_fts WHERE global_fts MATCH ?1 ORDER BY score, entry_id LIMIT ?2) m
+		JOIN global_entries e ON e.id = m.entry_id
+		JOIN global_revisions r ON r.entry_id = e.id AND r.revision = e.current_revision
+		JOIN principals a ON a.id = r.author_id
+		ORDER BY m.score, e.id`
+)
+
+// SearchAll is Search across every project actor can read and, if its access includes
+// global memory, the current Global entries. It never asks an embedding provider.
+func (s *Service) SearchAll(ctx context.Context, actor Principal, query string, limit int) (SearchResult, error) {
+	phrases, limit, err := searchArgs(query, limit)
+	if err != nil {
+		return SearchResult{}, err
+	}
+	global := true
+	if err := canReadGlobal(ctx, s.db.Read, actor); errors.Is(err, ErrForbidden) {
+		global = false
+	} else if err != nil {
+		return SearchResult{}, err
+	}
+	res := SearchResult{SearchModes: []string{ModeFTS5}}
+	res.Results, err = s.matchAll(ctx, actor, global, phrases, "AND", limit)
+	if err != nil || len(res.Results) > 0 || len(phrases) == 1 {
+		return res, err
+	}
+	res.Results, err = s.matchAll(ctx, actor, global, phrases, "OR", limit)
+	res.Partial = len(res.Results) > 0
+	return res, err
+}
+
+// matchAll matches phrases joined by op in every project and, if global is set, in Global.
+func (s *Service) matchAll(ctx context.Context, actor Principal, global bool, phrases []string, op string, limit int) ([]SearchHit, error) {
+	q := ftsQuery(phrases, op)
+	hits, err := s.hits(ctx, s.db.Read, phrases, searchProjectsSQL, actor.Kind, actor.ID, q, limit)
+	if err != nil || !global {
+		return hits, err
+	}
+	others, err := s.hits(ctx, s.db.Read, phrases, searchGlobalSQL, q, limit)
+	if err != nil {
+		return nil, err
+	}
+	// BM25 scores of two indexes do not compare: reciprocal rank fusion (see rrfK) of two disjoint lists alternates them by rank, projects first on a tie.
+	merged := []SearchHit{}
+	for i := 0; i < max(len(hits), len(others)) && len(merged) < limit; i++ {
+		if i < len(hits) {
+			merged = append(merged, hits[i])
+		}
+		if i < len(others) && len(merged) < limit {
+			others[i].Global = true
+			merged = append(merged, others[i])
+		}
+	}
+	return merged, nil
+}
+
+// hits reads the rows of a search statement and cuts their snippets.
+func (s *Service) hits(ctx context.Context, q querier, phrases []string, query string, args ...any) ([]SearchHit, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	hits := []SearchHit{}
+	for rows.Next() {
+		var h SearchHit
+		var body, created string
+		if err := rows.Scan(&h.ObjectID, &h.Type, &h.Revision, &h.Title, &body, &created, &h.Author.ID, &h.Author.Name, &h.Author.Kind, &h.Historical,
+			&h.ProjectID, &h.Project, &h.ProjectSlug); err != nil {
+			return nil, err
+		}
+		if h.CreatedAt, err = parseTime(created); err != nil {
+			return nil, err
+		}
+		h.Snippet = excerpt(body, phrases, snippetRunes)
+		hits = append(hits, h)
+	}
+	return hits, rows.Err()
+}
+
+func (s *Service) search(ctx context.Context, actor Principal, projectRef, query string, limit int, r SemanticRanker) (SearchResult, error) {
+	phrases, limit, err := searchArgs(query, limit)
+	if err != nil {
+		return SearchResult{}, err
 	}
 	p, err := s.GetProject(ctx, actor, projectRef)
 	if err != nil {
@@ -282,7 +390,7 @@ func (s *Service) matchAny(ctx context.Context, actor Principal, projectID strin
 // shortcut: FTS5 matches across all projects before the project filter; partition the
 // index per project if one project's queries slow down because of the others.
 func (s *Service) match(ctx context.Context, q querier, actor Principal, projectID string, phrases []string, op string, limit int) ([]SearchHit, error) {
-	rows, err := q.QueryContext(ctx, `SELECT m.object_id, m.type, o.current_revision, r.title, r.body, r.created_at, a.id, a.name, a.kind, `+historicalColumn+`
+	return s.hits(ctx, q, phrases, `SELECT m.object_id, m.type, o.current_revision, r.title, r.body, r.created_at, a.id, a.name, a.kind, `+historicalColumn+`, '', '', ''
 		FROM (SELECT d.object_id, d.type, bm25(search_fts, 4.0, 1.0) AS score
 			FROM search_fts JOIN search_docs d ON d.id = search_fts.rowid
 			WHERE search_fts MATCH ? AND d.project_id = ? AND (d.type <> 'note' OR ? = 'owner')
@@ -291,24 +399,6 @@ func (s *Service) match(ctx context.Context, q querier, actor Principal, project
 		JOIN revisions r ON r.object_id = o.id AND r.revision = o.current_revision
 		JOIN principals a ON a.id = r.author_id
 		ORDER BY m.score`, ftsQuery(phrases, op), projectID, actor.Kind, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	hits := []SearchHit{}
-	for rows.Next() {
-		var h SearchHit
-		var body, created string
-		if err := rows.Scan(&h.ObjectID, &h.Type, &h.Revision, &h.Title, &body, &created, &h.Author.ID, &h.Author.Name, &h.Author.Kind, &h.Historical); err != nil {
-			return nil, err
-		}
-		if h.CreatedAt, err = parseTime(created); err != nil {
-			return nil, err
-		}
-		h.Snippet = excerpt(body, phrases, snippetRunes)
-		hits = append(hits, h)
-	}
-	return hits, rows.Err()
 }
 
 // ContextResult is the payload returned by Context. Groups hold the current revision

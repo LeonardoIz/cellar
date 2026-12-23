@@ -34,13 +34,15 @@ The client sees six tools, however many operations Cellar has, so the catalog co
 | Tool | Arguments (required in bold) | Use |
 | --- | --- | --- |
 | `context` | **`project`**, `task`, `max_tokens` (1 to 32,000, default 2,000) | Resume work: handoffs, decisions, findings and documents within a budget |
-| `search` | **`project`**, **`query`**, `limit` (1 to 50, default 10) | Find current entries |
+| `search` | **`query`**, `project`, `limit` (1 to 50, default 10) | Find current entries |
 | `read` | **`project`**, **`object_id`**, `revision`, `section` | Read an entry, one of its revisions or one section |
 | `discover` | `query` | Find operations by what they do |
 | `describe` | **`name`** | The schemas, permissions and limits of an operation |
 | `execute` | **`name`**, `arguments` | Run an operation |
 
 `project` accepts a slug or an ID.
+
+Without `project`, `search` covers every project and, if the client's access includes it, [global memory](#global-memory). A result names its project with `project_id`, `project` and `project_slug`, or has `global: true`, its kind as `type`, and an `object_id` that `global.read` takes. This search is full-text only: nothing is sent to an embedding provider.
 
 ### Context
 

@@ -405,3 +405,138 @@ func TestFinishDropsItemsOverBudget(t *testing.T) {
 		t.Fatal("finish modified its argument")
 	}
 }
+
+func TestSearchAll(t *testing.T) {
+	f := setup(t)
+	ctx := f.ctx
+	alpha, beta := f.project(t, "alpha"), f.project(t, "beta")
+	gone := f.project(t, "gone")
+	in := func(p string, d Draft) Object { return must(f.svc.CreateObject(ctx, f.owner, p, "", d)) }
+	a := in("alpha", Draft{Type: TypeFinding, Title: "Zephyr at alpha", Fields: map[string]string{FieldStatus: StatusHistorical}})
+	b := in("beta", Draft{Type: TypeDocument, Title: "Report", Body: "A zephyr in the body"})
+	note := in("alpha", Draft{Type: TypeNote, Title: "Zephyr secret"})
+	removed := in("beta", Draft{Type: TypeFinding, Title: "Zephyr removed"})
+	must(f.svc.DeleteObject(ctx, f.owner, "beta", removed.ID, "", 1))
+	in("gone", Draft{Type: TypeFinding, Title: "Zephyr in the trash"})
+	if err := f.svc.DeleteProject(ctx, f.owner, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	g := must(f.svc.CreateGlobal(ctx, f.owner, "", GlobalDraft{Kind: GlobalSkill, Title: "Sailing", Description: "When a zephyr blows", Body: "Trim the sails."}))
+	old := must(f.svc.CreateGlobal(ctx, f.owner, "", GlobalDraft{Kind: GlobalContext, Title: "Zephyr rules"}))
+	if err := f.svc.SetClientAccess(ctx, f.owner, f.a.ID, AccessRead); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.SetClientAccess(ctx, f.owner, f.b.ID, AccessProjects); err != nil {
+		t.Fatal(err)
+	}
+
+	search := func(actor Principal, query string) (ids []string, res SearchResult) {
+		t.Helper()
+		res = must(f.svc.SearchAll(ctx, actor, query, 0))
+		for _, h := range res.Results {
+			ids = append(ids, h.ObjectID)
+		}
+		return ids, res
+	}
+	same := func(actor Principal, query string, want ...string) SearchResult {
+		t.Helper()
+		got, res := search(actor, query)
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s searching %q: got %v, want %v", actor.Name, query, got, want)
+		}
+		return res
+	}
+	res := same(f.owner, "zephyr", a.ID, b.ID, note.ID, g.ID, old.ID)
+	for _, h := range res.Results {
+		switch h.ObjectID {
+		case a.ID:
+			if h.ProjectID != alpha.ID || h.Project != alpha.Name || h.ProjectSlug != "alpha" || !h.Historical || h.Global {
+				t.Fatalf("project hit %+v", h)
+			}
+		case g.ID:
+			if !h.Global || h.Type != GlobalSkill || h.ForeignProject != (ForeignProject{}) || h.Revision != 1 || !strings.Contains(h.Snippet, "zephyr") {
+				t.Fatalf("global hit %+v", h)
+			}
+		case b.ID:
+			if h.ProjectID != beta.ID {
+				t.Fatalf("project hit %+v", h)
+			}
+		}
+	}
+	if res.Partial || !slices.Equal(res.SearchModes, []string{ModeFTS5}) {
+		t.Fatalf("result %+v", res)
+	}
+	// Ranks alternate, projects first, up to the limit.
+	two := must(f.svc.SearchAll(ctx, f.owner, "zephyr", 2)).Results
+	if len(two) != 2 || two[0].Global || !two[1].Global {
+		t.Fatalf("interleaved %+v", two)
+	}
+	same(f.a, "zephyr", a.ID, b.ID, g.ID, old.ID) // no notes
+	same(f.b, "zephyr", a.ID, b.ID)              // and no Global without access to it
+	// Every word in Global alone keeps projects from matching only some of them.
+	if r := same(f.owner, "zephyr sails", g.ID); r.Partial {
+		t.Fatal("partial")
+	}
+	if r := same(f.b, "zephyr sails", a.ID, b.ID); !r.Partial {
+		t.Fatal("not partial")
+	}
+
+	// Every Global write keeps the index in step.
+	must(f.svc.UpdateGlobal(ctx, f.owner, old.ID, "", 1, GlobalDraft{Title: "Mistral rules"}))
+	same(f.owner, "mistral", old.ID)
+	same(f.owner, "zephyr rules", a.ID, b.ID, note.ID, g.ID, old.ID) // partial: "rules" alone no longer joins "zephyr"
+	must(f.svc.RestoreGlobalRevision(ctx, f.owner, old.ID, "", 2, 1))
+	same(f.owner, "zephyr rules", old.ID)
+	must(f.svc.RemoveGlobal(ctx, f.owner, old.ID, "", 3))
+	same(f.owner, "rules")
+	if err := f.svc.Restore(ctx, f.owner, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	same(f.owner, "rules", old.ID)
+	must(f.svc.RemoveGlobal(ctx, f.owner, old.ID, "", 5))
+	must(f.svc.RestoreGlobal(ctx, f.owner, old.ID, "", 6))
+	same(f.owner, "rules", old.ID)
+	must(f.svc.RemoveGlobal(ctx, f.owner, old.ID, "", 7))
+	if err := f.svc.Purge(ctx, f.owner, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := f.svc.db.Read.QueryRow(`SELECT count(*) FROM global_fts WHERE entry_id = ?`, old.ID).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("purged entry still indexed: %d %v", left, err)
+	}
+	if err := f.svc.Purge(ctx, f.owner, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	same(f.owner, "trash")
+	_, err := f.svc.SearchAll(ctx, f.owner, "!!", 0)
+	wantErr(t, err, ErrInvalid)
+	_, err = f.svc.SearchAll(ctx, f.owner, "zephyr", 51)
+	wantErr(t, err, ErrInvalid)
+
+	// Both halves start from their full-text index.
+	for query, c := range map[string]struct {
+		index string
+		args  []any
+	}{
+		searchProjectsSQL: {"search_fts", []any{KindOwner, f.owner.ID, `"zephyr"`, 10}},
+		searchGlobalSQL:   {"global_fts", []any{`"zephyr"`, 10}},
+	} {
+		rows := must(f.svc.db.Read.Query(`EXPLAIN QUERY PLAN `+query, c.args...))
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		rows.Close()
+		first := slices.IndexFunc(plan, func(l string) bool { return strings.HasPrefix(l, "SCAN") || strings.HasPrefix(l, "SEARCH") })
+		if first < 0 || !strings.HasPrefix(plan[first], "SCAN "+c.index+" VIRTUAL TABLE INDEX") {
+			t.Fatalf("plan of the %s search: %q", c.index, plan)
+		}
+	}
+}

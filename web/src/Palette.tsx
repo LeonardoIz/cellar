@@ -10,13 +10,13 @@ type Props = {
   api: Api;
   owner: string;
   place?: string; // the open project's name
-  live: boolean; // searching reaches this server only: the text is searched while typing, not just titles
   projectId: string; // "" outside a project: then everything recent, wherever it lives, is offered
   commands: Command[];
   projectName: (id: string) => string;
   onOpenNode: (n: OverviewNode) => void;
   onOpenEntry: (c: Pick<Change, "object_id" | "revision">) => void;
   onOpenArtifact: (id: string) => void;
+  onOpenHit: (h: SearchHit) => void; // a text hit outside the open project
   onSearch?: (query: string) => void; // full-text search of the open project: only when chosen, never while typing
   onClose: (refocus: boolean) => void;
 };
@@ -26,9 +26,9 @@ const flagged = (hint: string, historical?: boolean) => (historical ? `${hint}, 
 const TYPE: Record<string, string> = { document: "Note", note: "Private note", finding: "Finding", decision: "Decision", handoff: "Handoff", skill: "Skill" };
 
 // The one search. It lists what this project already shows the owner and filters it here as they type; the lists load
-// once per opening. The text of entries is searched too while that stays on this server. With an embedding provider
-// active, which receives every search, nothing typed is sent until the owner asks for it.
-export function Palette({ api, owner, place, live, projectId, commands, projectName, onOpenNode, onOpenEntry, onOpenArtifact, onSearch, onClose }: Props) {
+// once per opening. The text of every project and Global is searched too, by words, which stays on this server. A search
+// of the open project, which an embedding provider may receive, is sent only when the owner asks for it.
+export function Palette({ api, owner, place, projectId, commands, projectName, onOpenNode, onOpenEntry, onOpenArtifact, onOpenHit, onSearch, onClose }: Props) {
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -43,11 +43,11 @@ export function Palette({ api, owner, place, live, projectId, commands, projectN
   const [hits, setHits] = useState<SearchHit[]>([]);
   useEffect(() => {
     setHits([]);
-    if (!live || !projectId || !/[\p{L}\p{N}]{2}/u.test(text)) return;
+    if (!/[\p{L}\p{N}]{2}/u.test(text)) return;
     let current = true;
-    const t = setTimeout(() => api<{ results: SearchHit[]; partial?: boolean }>(p(projectId, `/search?q=${encodeURIComponent(text)}&limit=8`)).then((r) => current && setHits(r.partial ? [] : r.results), () => {}), 180);
+    const t = setTimeout(() => api<{ results: SearchHit[]; partial?: boolean }>(`/search?q=${encodeURIComponent(text)}&limit=50`).then((r) => current && setHits(r.partial ? [] : r.results), () => {}), 180);
     return () => ((current = false), clearTimeout(t));
-  }, [api, live, projectId, text]);
+  }, [api, text]);
 
   const entries = useMemo(() => {
     const out: Command[] = [];
@@ -75,17 +75,23 @@ export function Palette({ api, owner, place, live, projectId, commands, projectN
       if (g.length < PER_GROUP) groups.set(c.group, [...g, c]);
     }
     const listed = new Set([...groups.values()].flat().map((c) => c.id));
-    const inside = hits.filter((h) => !listed.has(`o:${h.object_id}`)).map((h): Command => ({
-      id: `h:${h.object_id}`,
-      label: h.title,
-      group: "In the text",
-      hint: flagged(TYPE[h.type] ?? h.type, h.historical),
-      detail: plainLine(h.snippet),
-      run: () => onOpenEntry(h),
-    }));
+    // The open project's first. The request asks for the server's largest page so that others do not crowd them out.
+    const found = hits.filter((h) => !listed.has(`o:${h.object_id}`) && !listed.has(`n:${h.object_id}`));
+    const isHere = (h: SearchHit) => !!projectId && h.project_id === projectId;
+    const inside = [...found.filter(isHere).slice(0, 8), ...found.filter((h) => !isHere(h))].slice(0, PER_GROUP).map((h): Command => {
+      const kind = h.global ? kindLabel({ kind: "global", type: h.type }) : (TYPE[h.type] ?? h.type);
+      return {
+        id: `h:${h.object_id}`,
+        label: h.title,
+        group: "In the text",
+        hint: flagged(isHere(h) ? kind : `${h.global ? "Global" : h.project}, ${kind}`, h.historical),
+        detail: plainLine(h.snippet),
+        run: () => (isHere(h) ? onOpenEntry(h) : onOpenHit(h)),
+      };
+    });
     const search: Command[] = onSearch && /[\p{L}\p{N}]/u.test(text) ? [{ id: "search", label: `Search the text for “${text}”`, group: "Search", run: () => onSearch(text) }] : [];
     return [...[...groups.values()].flat(), ...inside, ...search];
-  }, [f, text, entries, hits, commands, prefs.recent, onSearch, onOpenEntry]);
+  }, [f, text, entries, hits, commands, prefs.recent, projectId, onSearch, onOpenEntry, onOpenHit]);
   const current = Math.min(active, shown.length - 1);
 
   useEffect(() => setActive(0), [f]);

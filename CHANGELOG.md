@@ -9,6 +9,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor v
 - An entry can cite artifacts of its project, each pinned to a revision, and an artifact lists what cites it. Over MCP and in the API it is `artifacts`; in the API a new revision without it cites none. A bundle of a project that cites artifacts cannot be imported by 0.3.0 or earlier.
 - **Outdated citations**, in a project, lists the references to older revisions and pins the current one. Over MCP it is `citations.outdated`, and in the API `GET …/citations/outdated`.
 - **Restore this revision**, on an earlier revision of an entry or a global entry, saves it again as a new one. Over MCP it is `objects.restore_revision` and `global.restore_revision`, and in the API `POST …/objects/{object}/restore` and `POST …/global/entries/{entry}/restore-revision`.
+- Search in every project and Global at once: as you type in **Search and commands** and with **Search in every project** on a project's results. Over MCP, `search` without `project`; in the API, `GET /api/v1/search`. It is full-text only.
 
 ## 0.3.0 - 2026-12-23
 

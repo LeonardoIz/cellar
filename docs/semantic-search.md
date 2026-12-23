@@ -20,7 +20,7 @@ Inside the container, `localhost` is the container itself. Put a local service o
 ## What is sent
 
 - **Entries.** The current text of shared documents, findings, decisions, handoffs and project skills. Earlier revisions, deleted entries, Global and private notes are never sent.
-- **Queries.** Every search and every context task, yours and your agents'. A search for a private note also sends its words.
+- **Queries.** Every search of a project and every context task, yours and your agents'. A search across every project and Global is full-text only and sends nothing. A search for a private note also sends its words.
 
 What the provider does with the text depends on its own terms.
 

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { p, type Api, type Artifact, type Change, type LogEntry, type SearchHit, type SearchMode } from "./api";
 import type { Selection } from "./Detail";
 import { deleteEntry, useDeleter, type Deletable, type Deleter } from "./Delete";
@@ -9,6 +9,7 @@ import { OutdatedCitations } from "./Outdated";
 import { SemanticToggle, type Semantic } from "./Semantic";
 import { MAX_FOLDER, setFolder, toggleFavorite, usePrefs } from "./prefs";
 import { Row } from "./Row";
+import { kindLabel } from "./graph";
 import { animate, dayFormat, Icon, Indicator, nearDay, NewMenu, Loaded, message, operation, TypeTag, typeIcon, useLoad, useRefresh, When, type IconName, plainLine } from "./ui";
 
 export const SECTIONS = [
@@ -52,6 +53,9 @@ type Props = ListProps & {
   onDeleted: (gone: Deletable[]) => void;
   semantic: Semantic;
   ask?: { query: string; n: number }; // a search asked for elsewhere (the command palette); n tells repeats apart
+  returned: string; // a search of every project to show again: Back came here from one of its results
+  hitHref: (h: SearchHit) => string;
+  onOpenHit: (h: SearchHit, query: string) => void; // a result of that search in Global or another project
   searchEpoch: number; // bumps when the search mode changes: a shown query is dropped, never resent to a new provider
   onSearchSettings: () => void;
 };
@@ -59,8 +63,9 @@ type Props = ListProps & {
 // App keys this pane by project, so query, results and every pending response die with a project switch. App only
 // hides it while an entry is open, so the section, the search and the results are still there on the way back.
 export function ProjectPane(props: Props) {
-  const { api, projectId, title, section, onSection, onNew, refresh, semantic, ask, searchEpoch, onSearchSettings } = props;
-  const [query, setQuery] = useState("");
+  const { api, projectId, title, section, onSection, onNew, refresh, semantic, ask, searchEpoch, onSearchSettings, returned } = props;
+  const [query, setQuery] = useState(returned);
+  const [widened, setWidened] = useState(returned); // the query searched in every project: a new one starts in this project
   const active = semantic.status?.state === "active" ? semantic.status.active : undefined;
   // One request lists every current entry; Documents and Memory filter it here.
   const objects = useLoad(
@@ -69,7 +74,7 @@ export function ProjectPane(props: Props) {
   );
   useRefresh(refresh, objects.reload);
 
-  const clear = () => setQuery("");
+  const clear = () => (setQuery(""), setWidened(""));
   // A new search mode never receives the previous query on its own.
   const epoch = useRef(searchEpoch);
   useEffect(() => {
@@ -85,7 +90,7 @@ export function ProjectPane(props: Props) {
   // Only a search asked for here: one left from the project shown before says nothing about this one.
   const asked = useRef(ask);
   useEffect(() => {
-    if (ask && ask !== asked.current) setQuery(ask.query);
+    if (ask && ask !== asked.current) (setQuery(ask.query), setWidened(""));
     asked.current = ask;
   }, [ask]);
 
@@ -111,7 +116,7 @@ export function ProjectPane(props: Props) {
       </div>
 
       {query ? (
-        <Search key={query} {...props} canvases={new Set(objects.data?.filter((c) => c.format === "canvas").map((c) => c.object_id))} query={query} active={active} semantic={semantic} onSearchSettings={onSearchSettings} onClear={() => (clear(), document.getElementById("project-title")?.focus())} />
+        <Search key={query} {...props} canvases={new Set(objects.data?.filter((c) => c.format === "canvas").map((c) => c.object_id))} query={query} wide={widened === query} onWide={(w) => setWidened(w ? query : "")} active={active} semantic={semantic} onSearchSettings={onSearchSettings} onClear={() => (clear(), document.getElementById("project-title")?.focus())} />
       ) : section === "documents" ? (
         <Documents {...props} objects={objects} />
       ) : section === "memory" ? (
@@ -627,13 +632,31 @@ function Activity({ api, projectId, current, onSelect, onOpenArtifact, onArtifac
   );
 }
 
-function Search({ api, projectId, current, onSelect, refresh, query, active, canvases, semantic, onSearchSettings, onClear, manual }: ListProps & { query: string; canvases: Set<string>; active?: string; semantic: Semantic; onSearchSettings: () => void; onClear: () => void }) {
+type SearchProps = ListProps & Pick<Props, "elsewhere" | "hitHref" | "onOpenHit"> & {
+  query: string;
+  wide: boolean; // every project and Global, not only this project
+  onWide: (wide: boolean) => void;
+  canvases: Set<string>;
+  active?: string;
+  semantic: Semantic;
+  onSearchSettings: () => void;
+  onClear: () => void;
+};
+
+function Search({ api, projectId, current, onSelect, refresh, elsewhere, hitHref, onOpenHit, query, wide, onWide, active, canvases, semantic, onSearchSettings, onClear, manual }: SearchProps) {
   const res = useLoad(
-    () => api<{ results: SearchHit[]; search_modes?: SearchMode[]; partial?: boolean }>(p(projectId, `/search?q=${encodeURIComponent(query)}&limit=${SEARCH_LIMIT}`)),
-    [api, projectId, query],
+    () => {
+      const search = `/search?q=${encodeURIComponent(query)}&limit=${SEARCH_LIMIT}`;
+      return api<{ results: SearchHit[]; search_modes?: SearchMode[]; partial?: boolean }>(wide ? search : p(projectId, search));
+    },
+    [api, projectId, query, wide],
   );
   const hits = { ...res, data: res.data?.results ?? null };
   useRefresh(refresh, res.reload);
+  // Other projects and Global matter only while they are searched.
+  const widely = useRef(wide);
+  widely.current = wide;
+  useRefresh(elsewhere, useCallback(() => void (widely.current && res.reload()), [res.reload]));
   const words = useMemo(() => query.match(/[\p{L}\p{N}]+/gu) ?? [], [query]);
   const hybrid = !!res.data?.search_modes?.includes("semantic");
   return (
@@ -649,12 +672,15 @@ function Search({ api, projectId, current, onSelect, refresh, query, active, can
         <p className="hint search-modes">
           {!res.data ? "" : res.data.partial
             ? "Nothing has every word. These results have some of them."
+            : wide
+            ? "Current revisions in every project and Global, private notes included. Searched by words, on this server only."
             : hybrid
             ? `Local and semantic matches${active ? ` via ${active}` : ""}: some results match in meaning without every word.`
             : active
               ? "Local matches only this time: the semantic provider added nothing, failed or was too slow."
               : "Current revisions, private notes included. Searched on this server only."}
         </p>
+        <button className="link cap-action" onClick={() => onWide(!wide)}>{wide ? "Search only in this project" : "Search in every project"}</button>
       </div>
       <Listing
         state={hits}
@@ -674,26 +700,32 @@ function Search({ api, projectId, current, onSelect, refresh, query, active, can
       >
         {(list) => (
           <ul className="docs">
-            {list.map((h) => (
-              <Row
-                key={h.object_id}
-                id={h.object_id}
-                icon={typeIcon(h.type, canvases.has(h.object_id) ? "canvas" : undefined)}
-                title={<Highlight text={h.title} words={words} />}
-                name={h.title}
-                current={current === h.object_id}
-                onOpen={() => onSelect({ objectId: h.object_id, revision: h.revision })}
-                snippet={h.snippet && <Highlight text={plainLine(h.snippet)} words={words} />}
-                tag={<TypeTag type={h.type} format={canvases.has(h.object_id) ? "canvas" : undefined} />}
-                meta={
-                  <>
-                    {h.historical && <span className="flag">Historical</span>}
-                    <span>{h.author.name}</span>
-                    <When at={h.created_at} />
-                  </>
-                }
-              />
-            ))}
+            {list.map((h) => {
+              const here = !h.global && (!h.project_id || h.project_id === projectId);
+              const format = canvases.has(h.object_id) ? "canvas" : undefined;
+              return (
+                <Row
+                  key={h.object_id}
+                  id={h.object_id}
+                  icon={typeIcon(h.type, format)}
+                  title={<Highlight text={h.title} words={words} />}
+                  name={h.title}
+                  current={current === h.object_id}
+                  href={wide ? hitHref(h) : undefined}
+                  onOpen={() => (here ? onSelect({ objectId: h.object_id, revision: h.revision }) : onOpenHit(h, query))}
+                  snippet={h.snippet && <Highlight text={plainLine(h.snippet)} words={words} />}
+                  tag={h.global ? <span className="tag">{kindLabel({ kind: "global", type: h.type })}</span> : <TypeTag type={h.type} format={format} />}
+                  meta={
+                    <>
+                      {wide && <span>{h.global ? "Global" : h.project}</span>}
+                      {h.historical && <span className="flag">Historical</span>}
+                      <span>{h.author.name}</span>
+                      <When at={h.created_at} />
+                    </>
+                  }
+                />
+              );
+            })}
           </ul>
         )}
       </Listing>
