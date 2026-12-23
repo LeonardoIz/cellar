@@ -31,7 +31,7 @@ function measurer(): Measure {
 
 const tint = (g: Group) => (g.color === "global" ? "gg" : `g${g.color}`);
 
-// Drag to move, Ctrl with the wheel or a pinch to zoom. Points and text keep their size at any zoom: only distances change.
+// Drag to move, the wheel or a pinch to zoom. Points and text keep their size at any zoom: only distances change.
 function Chart({ groups, edges, links, hub, group }: { group: string; groups: Group[]; edges: OverviewEdge[] | null; links: HomeLinks; hub: (g: Group) => { href: string; go: () => void } }) {
   const svg = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ w: 900, h: 560 });
@@ -72,14 +72,21 @@ function Chart({ groups, edges, links, hub, group }: { group: string; groups: Gr
   }, []);
   useEffect(() => {
     const el = svg.current!;
+    let scrolled = -Infinity;
+    const scroll = (e: Event) => void (scrolled = e.timeStamp);
     const wheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return; // the page scrolls past the map; a pinch on a touchpad arrives with Ctrl
+      // A page already scrolling goes on past the map. A pinch on a touchpad arrives with Ctrl.
+      if (!e.deltaY || (!e.ctrlKey && !e.metaKey && e.timeStamp - scrolled < 250)) return;
       e.preventDefault(); // not passive: the page must not scroll or zoom too
       const r = el.getBoundingClientRect();
       zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0016)), e.clientX - r.left, e.clientY - r.top);
     };
     el.addEventListener("wheel", wheel, { passive: false });
-    return () => el.removeEventListener("wheel", wheel);
+    window.addEventListener("scroll", scroll, { passive: true });
+    return () => {
+      el.removeEventListener("wheel", wheel);
+      window.removeEventListener("scroll", scroll);
+    };
   }, [zoom]);
 
   const fingers = useRef(new Map<number, { x: number; y: number }>());

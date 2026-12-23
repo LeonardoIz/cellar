@@ -639,8 +639,10 @@ try {
   await editor.getByRole("button", { name: "Add a sticky note" }).click();
   const inspector = editor.getByRole("complementary", { name: "Selected element" });
   const text = inspector.getByRole("textbox", { name: "Text" });
-  check(await text.evaluate((e) => e === document.activeElement), "a new sticky opens its text");
-  await text.fill("Check G-7 drift");
+  const inline = editor.getByRole("textbox", { name: "Edit text" });
+  check(await inline.evaluate((e) => e === document.activeElement), "a new sticky opens its text on the board");
+  await A.page.keyboard.type("Check G-7 drift");
+  await shot(A.page, "desktop-canvas-inline");
   await editor.getByRole("button", { name: "Add shape" }).click();
   await text.fill("Quote");
   const sticky = editor.getByRole("button", { name: "Sticky note: Check G-7 drift" });
@@ -649,15 +651,59 @@ try {
   const [cx, cy] = [b0.x + b0.width / 2, b0.y + b0.height / 2];
   await A.page.mouse.move(cx, cy);
   await A.page.mouse.down();
-  await A.page.mouse.move(cx + 260, cy + 40, { steps: 10 });
+  await A.page.mouse.move(cx + 260, cy + 64, { steps: 10 }); // clear of the lines it would snap to
   await A.page.mouse.up();
   const b1 = await shape.boundingBox();
   const moved = (b) => [Math.round(b.x - b0.x), Math.round(b.y - b0.y)];
-  check(Math.abs(moved(b1)[0] - 260) <= 2 && Math.abs(moved(b1)[1] - 40) <= 2, `pointer drag ${moved(b1)}`);
+  check(Math.abs(moved(b1)[0] - 260) <= 2 && Math.abs(moved(b1)[1] - 64) <= 2, `pointer drag ${moved(b1)}`);
   await editor.getByRole("button", { name: "Undo", exact: true }).click();
   check(moved(await shape.boundingBox()).join() === "0,0", "undo puts the shape back");
   await editor.getByRole("button", { name: "Redo", exact: true }).click();
   check(moved(await shape.boundingBox()).join() === moved(b1).join(), "redo moves it again");
+  await shape.dblclick();
+  check((await inline.inputValue()) === "Quote" && (await inline.evaluate((e) => e === document.activeElement)), "a double click writes on the element");
+  await A.page.keyboard.press("Escape");
+  await inline.waitFor({ state: "detached" });
+  // The real clipboard, an area selection, alignment and a snapped drag; all undone before going on.
+  const count = async (n, what) => check((await board.getAttribute("aria-label")) === `${CANVAS}, ${n} elements`, `${what}: ${await board.getAttribute("aria-label")}`);
+  await A.page.keyboard.press("Control+c");
+  await A.page.keyboard.press("Control+v");
+  await count(3, "copy and paste");
+  await A.page.keyboard.press("Control+d");
+  await count(4, "duplicate");
+  await A.page.keyboard.press("Control+x");
+  await count(3, "cut");
+  await editor.getByRole("button", { name: "Fit to content" }).click();
+  const area = await board.boundingBox();
+  await A.page.keyboard.down("Shift");
+  await A.page.mouse.move(area.x + 4, area.y + area.height - 4);
+  await A.page.mouse.down();
+  await A.page.mouse.move(area.x + area.width - 300, area.y + 4, { steps: 8 });
+  await shot(A.page, "desktop-canvas-area");
+  await A.page.mouse.move(area.x + area.width - 4, area.y + 4, { steps: 4 });
+  await A.page.mouse.up();
+  await A.page.keyboard.up("Shift");
+  await inspector.getByRole("heading", { name: "3 elements" }).waitFor();
+  await inspector.getByRole("button", { name: "Align top" }).click();
+  const tops = await board.locator(".cv-el").evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().top)));
+  check(Math.max(...tops) - Math.min(...tops) <= 1, `aligned tops ${tops}`);
+  await shot(A.page, "desktop-canvas-aligned");
+  await A.page.mouse.click(area.x + 8, area.y + area.height - 8);
+  const s0 = await sticky.boundingBox();
+  await A.page.mouse.move(s0.x + 20, s0.y + s0.height - 20);
+  await A.page.mouse.down();
+  await A.page.mouse.move(s0.x + 20, s0.y + s0.height - 17, { steps: 3 });
+  await A.page.mouse.move(s0.x + 20, s0.y + s0.height - 15, { steps: 2 });
+  await editor.locator(".cv-guide").first().waitFor({ state: "attached" });
+  await shot(A.page, "desktop-canvas-guide");
+  await A.page.mouse.up();
+  check(Math.abs((await sticky.boundingBox()).y - s0.y) <= 1, "the drag snapped back in line");
+  const undo = editor.getByRole("button", { name: "Undo", exact: true });
+  for (let i = 0; i < 20 && (await board.locator(".cv-el").count()) !== 2; i++) await undo.click();
+  await count(2, "undone");
+  check((await sticky.count()) === 1 && (await shape.count()) === 1, "the first two elements are left");
+  await editor.getByRole("button", { name: "Fit to content" }).click();
+  record("canvas-arrange", { inline_text: true, clipboard: "copy, cut, paste, duplicate", area: 3, aligned: true, snapped: true });
   await sticky.click();
   await shape.click({ modifiers: ["Shift"] });
   await editor.getByRole("button", { name: "Connect", exact: true }).click();
@@ -1366,7 +1412,7 @@ try {
     await shot(A.page, `map-${w}`);
     check((await homeMap().locator("path.ref").count()) >= 3, `the map draws the stored references at ${w}`);
   }
-  // The wheel alone scrolls the page; with Ctrl it zooms around the pointer. A drag moves and never opens what it started on.
+  // The wheel zooms around the pointer, but a page already scrolling goes on past the map. A drag moves and never opens what it started on.
   await A.page.setViewportSize({ width: 1280, height: 900 });
   await A.page.waitForTimeout(150);
   const mapPlace = () => homeMap().locator("g").first().getAttribute("transform");
@@ -1376,20 +1422,25 @@ try {
   };
   const fitted = await mapPlace();
   let lamp = await hub();
-  await A.page.mouse.move(lamp.x, lamp.y);
-  await A.page.mouse.wheel(0, 120);
-  await A.page.waitForFunction(() => scrollY > 0);
-  check((await mapPlace()) === fitted, "the wheel alone leaves the map as it was");
+  await A.page.evaluate(() => {
+    addEventListener("scroll", () => {
+      const e = new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true });
+      document.querySelector("svg.chart").dispatchEvent(e);
+      window.wheelTaken = e.defaultPrevented;
+    }, { once: true });
+    scrollTo(0, 40);
+  });
+  await A.page.waitForFunction(() => window.wheelTaken !== undefined);
+  check((await A.page.evaluate(() => window.wheelTaken)) === false && (await mapPlace()) === fitted, "a page already scrolling goes on past the map");
   await A.page.evaluate(() => scrollTo(0, 0));
   await A.page.waitForFunction(() => scrollY === 0);
+  await A.page.waitForTimeout(300);
   lamp = await hub();
   await A.page.mouse.move(lamp.x, lamp.y);
-  await A.page.keyboard.down("Control");
   await A.page.mouse.wheel(0, -400);
-  await A.page.keyboard.up("Control");
   await A.page.waitForFunction((t) => document.querySelector("svg.chart g").getAttribute("transform") !== t, fitted);
   const near = await hub();
-  check(Math.abs(near.x - lamp.x) < 3 && Math.abs(near.y - lamp.y) < 3 && (await A.page.evaluate(() => scrollY)) === 0, "Ctrl and the wheel zoom around the pointer");
+  check(Math.abs(near.x - lamp.x) < 3 && Math.abs(near.y - lamp.y) < 3 && (await A.page.evaluate(() => scrollY)) === 0, "the wheel zooms around the pointer");
   await A.page.mouse.down();
   await A.page.mouse.move(lamp.x + 60, lamp.y + 40, { steps: 5 });
   await A.page.mouse.up();
@@ -1416,7 +1467,7 @@ try {
   await A.page.getByRole("checkbox", { name: "Show the map beside the spaces" }).check();
   await nav(A.page).getByRole("link", { name: "Home" }).click();
   await homeMap().waitFor();
-  record("map", { wheel_scrolls_page: true, ctrl_wheel_zooms: true, drag_opens_nothing: true, turned_off_and_on: true, synthetic: "10 + 2 + 1 items, 18-character titles, an 84-character project name, 3 references", ...mapView });
+  record("map", { scrolling_page_goes_on: true, wheel_zooms: true, drag_opens_nothing: true, turned_off_and_on: true, synthetic: "10 + 2 + 1 items, 18-character titles, an 84-character project name, 3 references", ...mapView });
 
   // 19. Skills: the owner writes a Global one and a project's own; an agent is told of the first on connecting and of
   // the second in context, and reads the instructions and one reference page apart.

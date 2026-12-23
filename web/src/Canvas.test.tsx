@@ -148,9 +148,7 @@ test("pointer drags move the selection as one undo step and pan the background",
 test("text, color and shape are edited in the inspector, and Escape returns to the element", async () => {
   const { user } = await open();
   act(() => el("b").focus());
-  await user.keyboard("{Enter}");
   const text = screen.getByRole("textbox", { name: "Text" });
-  expect(document.activeElement).toBe(text);
   await user.clear(text);
   await user.type(text, "Pier <b>4</b>");
   await user.click(screen.getByRole("button", { name: "Green" }));
@@ -290,4 +288,133 @@ test("an empty read-only canvas renders nothing; a failed load says so and retri
   cleanup();
   render(<CanvasView api={api} projectId="p1" obj={{ ...canvas, id: "gone" }} />);
   expect((await screen.findByText(/The visual canvas could not be loaded/)).textContent).toContain("not found");
+});
+
+test("Enter or a double click writes on the element itself; one session is one undo step and Escape returns to it", async () => {
+  const { user, onDirty } = await open();
+  act(() => el("a").focus());
+  await user.keyboard("{Enter}");
+  const text = screen.getByRole("textbox", { name: "Edit text" }) as HTMLTextAreaElement;
+  expect(document.activeElement).toBe(text);
+  await user.keyboard(" one{Enter}two{Delete}");
+  expect(text.value).toBe("Alpha one\ntwo");
+  expect(el("a").textContent).toBe(""); // not drawn twice
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("textbox", { name: "Edit text" })).toBeNull();
+  expect(document.activeElement).toBe(el("a"));
+  expect(el("a").textContent).toContain("Alpha one");
+  await user.keyboard("{Control>}z{/Control}");
+  expect(onDirty).toHaveBeenLastCalledWith(false);
+
+  fireEvent.doubleClick(el("b").querySelector("ellipse")!);
+  expect((screen.getByRole("textbox", { name: "Edit text" }) as HTMLTextAreaElement).value).toBe("Beta");
+  await user.click(screen.getByRole("button", { name: "Zoom in" })); // leaving it closes it
+  expect(screen.queryByRole("textbox", { name: "Edit text" })).toBeNull();
+});
+
+const clipboard = () => {
+  const data: Record<string, string> = {};
+  return { data, setData: (t: string, v: string) => void (data[t] = v), getData: (t: string) => data[t] ?? "" };
+};
+const CLIP = "application/x-cellar-canvas+json";
+
+test("copy, cut, paste and duplicate make new elements, with the connectors between them", async () => {
+  canvas = obj([a, b, { id: "ar", kind: "arrow", from: "a", to: "b" }]);
+  const { user } = await open();
+  act(() => el("a").focus());
+  await user.keyboard("{Control>}a{/Control}");
+  const clip = clipboard();
+  expect(fireEvent.copy(el("a"), { clipboardData: clip })).toBe(false); // handled
+  expect(clip.data["text/plain"]).toBe("Alpha\n\nBeta");
+  fireEvent.paste(el("a"), { clipboardData: clip });
+  expect(canvasEls()).toHaveLength(6);
+  expect(canvasEls().filter((e) => e.getAttribute("aria-pressed") === "true")).toHaveLength(2);
+  await save(user);
+  await screen.findByText("Saved as r2.");
+  const sent = posts[0].body.upsert!;
+  expect(sent.map((e) => [e.kind, e.x, e.y])).toEqual([["sticky", 24, 24], ["shape", 424, 24], ["arrow", undefined, undefined]]);
+  expect([sent[2].from, sent[2].to]).toEqual([sent[0].id, sent[1].id]);
+  expect(new Set([...sent.map((e) => e.id), "a", "b", "ar"]).size).toBe(6);
+
+  act(() => el("b").focus());
+  await user.keyboard(" {Control>}d{/Control}");
+  expect(canvasEls()).toHaveLength(7);
+  const copy = canvasEls().find((e) => e.getAttribute("aria-pressed") === "true")!;
+  expect(document.activeElement).toBe(copy);
+  fireEvent.cut(copy, { clipboardData: clip });
+  expect(canvasEls()).toHaveLength(6);
+  expect(JSON.parse(clip.data[CLIP]).elements).toMatchObject([{ kind: "shape", text: "Beta", x: 424, y: 24 }]);
+
+  // A text field keeps the browser's own clipboard.
+  act(() => screen.getByRole("textbox", { name: "Canvas title" }).focus());
+  expect(fireEvent.paste(document.activeElement!, { clipboardData: clip })).toBe(true);
+  expect(canvasEls()).toHaveLength(6);
+});
+
+test("a paste leaves out what this canvas cannot cite, and refuses a malformed clipboard", async () => {
+  await open();
+  act(() => el("a").focus());
+  const card = (id: string, object_id: string): El => ({ id, kind: "card", object_id, revision: 1, x: 0, y: 0, width: 260, height: 110 });
+  const info = (title: string, type: string) => ({ title, type, current_revision: 1 });
+  const paste = (value: unknown) => {
+    const clip = clipboard();
+    clip.setData(CLIP, typeof value === "string" ? value : JSON.stringify(value));
+    fireEvent.paste(document.activeElement!, { clipboardData: clip });
+  };
+  const elements = [card("c1", "report"), card("c2", "secret"), card("c3", "board"), { ...a, id: "s" }, { id: "x", kind: "arrow", from: "c2", to: "s" }];
+  const cards = { report: info("Tide gauge review", "document"), secret: info("Budget worries", "note") };
+  paste({ project: "p1", cards, elements });
+  expect(canvasEls().map((e) => e.getAttribute("aria-label"))).toEqual(["Sticky note: Alpha", "Shape: Beta", "Card: Tide gauge review", "Sticky note: Alpha"]);
+  paste({ project: "elsewhere", cards, elements: [card("c1", "report"), { id: "i", kind: "image", artifact_id: "png", revision: 2 }] });
+  paste("{");
+  paste({ elements: [{ id: "e", kind: "script" }, null, 3] });
+  expect(canvasEls()).toHaveLength(4);
+  expect(screen.getByText("The clipboard has no canvas elements that can be pasted.")).toBeTruthy();
+});
+
+test("Shift or the area tool selects by dragging the background, and the selection aligns and spreads out", async () => {
+  canvas = obj([a, { ...b, y: 50 }, { ...a, id: "c", x: 700, y: 20, text: "Gamma" }]);
+  const { user } = await open();
+  const svg = screen.getByRole("group", { name: "Board, 3 elements" });
+  const pressed = () => canvasEls().filter((e) => e.getAttribute("aria-pressed") === "true").map((e) => e.dataset.id);
+  const drag = (x: number, extra = {}) => {
+    fireEvent.pointerDown(svg, { pointerId: 1, pointerType: "mouse", button: 0, clientX: 0, clientY: 0, ...extra });
+    fireEvent.pointerMove(svg, { pointerId: 1, clientX: x, clientY: 500 });
+    expect(document.querySelector(".cv-area")).toBeTruthy();
+    fireEvent.pointerUp(svg, { pointerId: 1 });
+    expect(document.querySelector(".cv-area")).toBeNull();
+  };
+  drag(200, { shiftKey: true });
+  expect(pressed()).toEqual(["a"]);
+  await user.click(screen.getByRole("button", { name: "Select an area" }));
+  drag(800);
+  expect(pressed()).toEqual(["a", "b", "c"]);
+  await user.click(screen.getByRole("button", { name: "Align top" }));
+  await user.click(screen.getByRole("button", { name: "Distribute horizontally" }));
+  await save(user);
+  await screen.findByText("Saved as r2.");
+  expect(posts[0].body.upsert!.map((e) => [e.id, e.x, e.y])).toEqual([["b", 360, undefined], ["c", 700, undefined]]);
+});
+
+test("a dragged element snaps to its neighbours and shows the guide, except with Alt", async () => {
+  const { user } = await open();
+  const svg = screen.getByRole("group", { name: "Board, 2 elements" });
+  const zoom = 720 / 580; // the board fits its content in 800 by 500 here
+  const drag = (altKey: boolean) => {
+    fireEvent.pointerDown(el("b").querySelector("ellipse")!, { pointerId: 1, pointerType: "mouse", button: 0, clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(svg, { pointerId: 1, clientX: 50 * zoom, clientY: 37 * zoom, altKey }); // the bottom edges are 3 apart
+    const n = document.querySelectorAll(".cv-guide").length;
+    fireEvent.pointerUp(svg, { pointerId: 1 });
+    return n;
+  };
+  expect(drag(false)).toBe(1);
+  expect(document.querySelector(".cv-guide")).toBeNull();
+  await save(user);
+  await screen.findByText("Saved as r2.");
+  expect(posts[0].body.upsert![0]).toMatchObject({ x: 450, y: 40 });
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect(drag(true)).toBe(0);
+  await save(user);
+  await screen.findByText("Saved as r3.");
+  expect(posts[1].body.upsert![0]).toMatchObject({ x: 450, y: 37 });
 });

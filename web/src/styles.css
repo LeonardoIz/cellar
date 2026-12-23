@@ -974,12 +974,13 @@ button.tool:hover { background: var(--hover); opacity: 1; }
 button.tool[aria-pressed="true"] { background: var(--hover); border-color: var(--border); }
 button.tool .icon { width: 18px; height: 18px; }
 .zoom-level { min-width: 3.2em; color: var(--muted); font-size: var(--xs); text-align: center; font-variant-numeric: tabular-nums; }
-.board-stage { position: relative; height: clamp(420px, 68vh, 860px); overflow: hidden; background-color: var(--bg); background-image: radial-gradient(var(--border) 1.2px, transparent 1.4px); touch-action: none; }
+.board-stage { position: relative; height: clamp(420px, 68vh, 860px); overflow: clip; background-color: var(--bg); background-image: radial-gradient(var(--border) 1.2px, transparent 1.4px); touch-action: none; }
 .board.full .board-stage { flex: 1; height: auto; }
 .board-svg { display: block; width: 100%; height: 100%; cursor: grab; outline: none; user-select: none; -webkit-user-select: none; }
 .board-svg:active { cursor: grabbing; }
 .board-svg:focus-visible { box-shadow: inset 0 0 0 3px var(--ring); }
 .board-svg text { font-family: var(--sans); }
+.board-svg.picking, .board-svg.picking:active { cursor: crosshair; }
 .cv-el { cursor: move; outline: none; }
 .cv-el:focus-visible { outline: 2px solid var(--text); outline-offset: 4px; }
 .cv-ink { fill: var(--text); }
@@ -990,6 +991,9 @@ button.tool .icon { width: 18px; height: 18px; }
 .cv-head { fill: var(--muted); }
 .cv-sel { fill: none; stroke: var(--text); stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
 .cv-handle { fill: var(--surface); stroke: var(--text); vector-effect: non-scaling-stroke; stroke-width: 1.5; }
+.cv-area { fill: var(--accent); fill-opacity: 0.08; stroke: var(--accent); vector-effect: non-scaling-stroke; }
+.cv-guide { stroke: var(--accent); vector-effect: non-scaling-stroke; pointer-events: none; }
+textarea.board-inline { position: absolute; z-index: 1; min-height: 0; margin: 0; border: 0; border-radius: 4px; line-height: 1.35; font-family: var(--sans); resize: none; overflow: auto; box-shadow: 0 0 0 2px var(--accent); }
 .cv-handle-hit { cursor: nwse-resize; }
 .board-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 1rem; pointer-events: none; }
 .board-empty > div { max-width: 30rem; padding: 1.5rem; text-align: center; pointer-events: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
@@ -1003,6 +1007,7 @@ button.tool .icon { width: 18px; height: 18px; }
 .board-inspector { position: absolute; top: 8px; right: 8px; width: 260px; max-height: calc(100% - 16px); overflow: auto; padding: 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 .board-inspector h2 { margin: 0 0 0.5rem; font-size: var(--base); }
 .board-inspector textarea { min-height: 0; font: inherit; font-size: var(--md); }
+.arrange { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 0.5rem; }
 .board-inspector .actions { margin-top: 0.5rem; }
 .swatches { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; border: 0; }
 .swatches legend { margin-bottom: 0.3rem; padding: 0; font-size: var(--md); font-weight: 500; }

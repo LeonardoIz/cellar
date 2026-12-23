@@ -1065,10 +1065,20 @@ test("the map draws every loaded item, zooms, and follows the space pointed at",
   expect(place()).not.toBe(start);
   await user.click(fit);
   expect(place()).toBe(start);
-  // The page scrolls past the map; only Ctrl with the wheel, as a pinch sends, zooms.
-  m.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, bubbles: true, cancelable: true }));
+  // A page already scrolling goes on past the map, unless Ctrl is held, as a pinch sends. Otherwise the wheel zooms.
+  const wheel = (ctrlKey: boolean) => {
+    const e = new WheelEvent("wheel", { deltaY: -200, ctrlKey, bubbles: true, cancelable: true });
+    act(() => void m.dispatchEvent(e));
+    return e.defaultPrevented;
+  };
+  window.dispatchEvent(new Event("scroll"));
+  expect(wheel(false)).toBe(false);
   expect(fit.disabled).toBe(true);
-  act(() => void m.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, ctrlKey: true, bubbles: true, cancelable: true })));
+  expect(wheel(true)).toBe(true);
+  expect(fit.disabled).toBe(false);
+  await user.click(fit);
+  await new Promise((r) => setTimeout(r, 300));
+  expect(wheel(false)).toBe(true);
   expect(fit.disabled).toBe(false);
 
   const spaces = within(screen.getByRole("region", { name: "Spaces" }));
@@ -3725,7 +3735,7 @@ test("a canvas is created empty with a clear privacy choice, opens in the visual
   expect(post.headers["Idempotency-Key"]).toMatch(/^ui-canvas-/);
   expect(within(editor).getByText("Start your canvas")).toBeTruthy();
   await user.click(within(editor).getByRole("button", { name: "Add a sticky note" }));
-  const text = within(editor).getByRole("textbox", { name: "Text" });
+  const text = within(editor).getByRole("textbox", { name: "Edit text" });
   expect(document.activeElement).toBe(text);
   await user.type(text, "Check pier 4");
   expect(within(editor).getByText("Unsaved changes")).toBeTruthy();

@@ -2,6 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the API or the MCP operations.
 
+## Unreleased
+
+- Canvas: write directly on an element, copy, cut, paste and duplicate, select an area, align and distribute, and snap to neighbours while dragging.
+- The wheel zooms the map on Home without holding Ctrl.
+
 ## 0.1.0 - 2026-12-23
 
 First public release.

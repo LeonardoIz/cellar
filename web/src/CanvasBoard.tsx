@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { p, type Api, type Artifact, type ArtifactPreview, type Change } from "./api";
 import * as M from "./canvasModel";
 import type { El } from "./canvasModel";
@@ -22,7 +22,8 @@ type Props = {
 type View = { x: number; y: number; zoom: number };
 type Drag =
   | { kind: "pan"; sx: number; sy: number; vx: number; vy: number }
-  | { kind: "move"; sx: number; sy: number; origin: El[]; ids: Set<string>; key: string; moved: boolean }
+  | { kind: "move"; sx: number; sy: number; origin: El[]; ids: Set<string>; key: string; moved: boolean; b: M.Box | null; others: M.Box[] }
+  | { kind: "area"; from: { x: number; y: number }; keep: string[] }
   | { kind: "resize"; sx: number; sy: number; origin: El[]; id: string; b: M.Box; key: string }
   | { kind: "pinch"; dist: number; mid: { x: number; y: number }; view: View };
 
@@ -30,6 +31,9 @@ const ZOOM = { min: 0.1, max: 4 };
 export const RASTER = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 export const MAX_PREVIEW = 4 * 1024 * 1024;
 const TEXT_KINDS = ["text", "sticky", "shape"];
+const INLINE = [...TEXT_KINDS, "group", "arrow"]; // their text is written on the board; the others only have a caption
+const SNAP = 6; // screen pixels
+const CLIP = "application/x-cellar-canvas+json"; // elements on the clipboard, beside their text for other applications
 
 export const MAGIC: Record<string, (b: string) => boolean> = {
   "image/png": (b) => b.startsWith("\x89PNG\r\n\x1a\n"),
@@ -82,6 +86,16 @@ const ICON: Record<string, ReactNode> = {
   group: <><rect x="1.5" y="1.5" width="13" height="13" rx="2" strokeDasharray="2 2" /><rect x="4" y="4" width="4" height="4" /><rect x="8.5" y="8.5" width="3.5" height="3.5" /></>,
   ungroup: <><rect x="2" y="2" width="5" height="5" /><rect x="9" y="9" width="5" height="5" /></>,
   connect: <><circle cx="3.5" cy="12.5" r="1.5" /><path d="M5 11 12.5 3.5M8.5 3.5h4v4" /></>,
+  duplicate: <><rect x="5.5" y="5.5" width="8" height="8" rx="1" /><path d="M10.5 5.5v-3h-8v8h3" /></>,
+  area: <><rect x="2" y="2" width="9.5" height="9.5" rx="1" strokeDasharray="2 2" /><path d="m9 9 2 5 1-2 2-1Z" /></>,
+  left: <><path d="M2.5 2v12" /><rect x="5" y="3.5" width="8" height="3" /><rect x="5" y="9.5" width="5" height="3" /></>,
+  center: <><path d="M8 2v12" /><rect x="3" y="3.5" width="10" height="3" /><rect x="5" y="9.5" width="6" height="3" /></>,
+  right: <><path d="M13.5 2v12" /><rect x="3" y="3.5" width="8" height="3" /><rect x="6" y="9.5" width="5" height="3" /></>,
+  top: <><path d="M2 2.5h12" /><rect x="3.5" y="5" width="3" height="8" /><rect x="9.5" y="5" width="3" height="5" /></>,
+  middle: <><path d="M2 8h12" /><rect x="3.5" y="3" width="3" height="10" /><rect x="9.5" y="5" width="3" height="6" /></>,
+  bottom: <><path d="M2 13.5h12" /><rect x="3.5" y="3" width="3" height="8" /><rect x="9.5" y="6" width="3" height="5" /></>,
+  spreadX: <><path d="M2.5 2v12M13.5 2v12" /><rect x="6" y="4.5" width="4" height="7" /></>,
+  spreadY: <><path d="M2 2.5h12M2 13.5h12" /><rect x="4.5" y="6" width="7" height="4" /></>,
   delete: <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 9h5.6l.7-9" />,
   zoomOut: <><circle cx="7" cy="7" r="5" /><path d="m11 11 3 3M5 7h4" /></>,
   zoomIn: <><circle cx="7" cy="7" r="5" /><path d="m11 11 3 3M5 7h4M7 5v4" /></>,
@@ -158,6 +172,9 @@ function Lines({ text, b, size, pad, center, className, fill, weight }: { text: 
   );
 }
 
+// Where a shape's text goes: the box that fits inside its outline.
+const shapeInner = (e: El, b: M.Box): M.Box => (e.shape === "rectangle" || !e.shape ? b : { x: b.x + b.w / 6, y: b.y + b.h / 6, w: (b.w * 2) / 3, h: (b.h * 2) / 3 });
+
 function ImageBody({ api, projectId, e, b }: { api: Api; projectId: string; e: El; b: M.Box }) {
   const [s, setS] = useState<{ src?: string; error?: string }>({});
   useEffect(() => {
@@ -232,11 +249,10 @@ function Item({ e, byId, info, api, projectId, head }: { e: El; byId: Map<string
         e.shape === "ellipse" ? <ellipse cx={b.x + b.w / 2} cy={b.y + b.h / 2} rx={b.w / 2} ry={b.h / 2} {...common} />
         : e.shape === "diamond" ? <polygon points={`${b.x + b.w / 2},${b.y} ${b.x + b.w},${b.y + b.h / 2} ${b.x + b.w / 2},${b.y + b.h} ${b.x},${b.y + b.h / 2}`} {...common} />
         : <rect x={b.x} y={b.y} width={b.w} height={b.h} rx={8} {...common} />;
-      const inner = e.shape === "rectangle" || !e.shape ? b : { x: b.x + b.w / 6, y: b.y + b.h / 6, w: (b.w * 2) / 3, h: (b.h * 2) / 3 };
       return (
         <>
           {shape}
-          <Lines text={e.text ?? ""} b={inner} size={15} pad={10} center fill={pal ? M.PAPER_INK : undefined} className={pal ? undefined : "cv-ink"} />
+          <Lines text={e.text ?? ""} b={shapeInner(e, b)} size={15} pad={10} center fill={pal ? M.PAPER_INK : undefined} className={pal ? undefined : "cv-ink"} />
         </>
       );
     }
@@ -267,6 +283,57 @@ function Item({ e, byId, info, api, projectId, head }: { e: El; byId: Map<string
   }
 }
 
+// The text of an element, written where it is drawn. It covers the element's own text, which is hidden meanwhile, and
+// never gets too small to read when the board is zoomed out.
+function InlineText({ e, b, view, selectAll, onText, onClose }: { e: El; b: M.Box; view: View; selectAll: boolean; onText: (text: string) => void; onClose: () => void }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    ref.current?.focus({ preventScroll: true });
+    if (selectAll) ref.current?.select();
+    else ref.current?.setSelectionRange(ref.current.value.length, ref.current.value.length);
+  }, []);
+  const [at, size, pad, weight] =
+    e.kind === "sticky" ? [b, 16, 14, 400]
+    : e.kind === "shape" ? [shapeInner(e, b), 15, 10, 400]
+    : e.kind === "group" ? [{ ...b, h: 34 }, 13, 8, 600]
+    : e.kind === "arrow" ? [{ x: b.x + b.w / 2 - 100, y: b.y + b.h / 2 - 17, w: 200, h: 34 }, 13, 8, 400]
+    : [b, 18, 4, 500];
+  const centered = e.kind === "shape" || e.kind === "arrow";
+  const font = Math.max(12, size * view.zoom);
+  const k = font / size;
+  const width = Math.max(at.w * view.zoom, 120);
+  const height = Math.max(at.h * view.zoom, font * 1.35 + pad * k * 2);
+  const lines = centered ? Math.max(1, M.wrapLines(e.text ?? "", width / k - pad * 2, size, 1000).length) : 0;
+  const pal = e.color ? M.PALETTE[e.color] : e.kind === "sticky" ? M.PALETTE.yellow : undefined;
+  const paper = pal && (e.kind === "sticky" || e.kind === "shape");
+  const style: CSSProperties = {
+    left: view.x + (at.x + at.w / 2) * view.zoom - width / 2,
+    top: view.y + at.y * view.zoom,
+    width,
+    height,
+    padding: pad * k,
+    paddingTop: centered ? Math.max(pad * k, (height - lines * font * 1.35) / 2) : pad * k,
+    fontSize: font,
+    fontWeight: weight,
+    textAlign: centered ? "center" : "left",
+    color: paper ? M.PAPER_INK : "var(--text)",
+    background: paper ? pal.fill : e.kind === "text" ? "var(--bg)" : "var(--surface)",
+  };
+  return (
+    <textarea
+      ref={ref}
+      className="board-inline"
+      aria-label={`Edit ${TEXT_LABEL[e.kind].toLowerCase()}`}
+      data-for={e.id}
+      maxLength={M.LIMITS.text}
+      value={e.text ?? ""}
+      style={style}
+      onChange={(ev) => onText(ev.target.value)}
+      onBlur={(ev) => document.activeElement !== ev.target && onClose()} // switching to another window keeps it open
+    />
+  );
+}
+
 // The visual board: an SVG scene with pan, zoom, selection, moves and resizes by pointer, touch and keyboard.
 // It never renders HTML from the content: every string becomes an SVG text node.
 export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnly, onChange, history, picking }: Props) {
@@ -283,18 +350,26 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
   const [full, setFull] = useState(false);
   const [menu, setMenu] = useState<"card" | "image" | "export" | null>(null);
   const [note, setNote] = useState("");
+  const [areaMode, setAreaMode] = useState(false); // dragging the background selects instead of panning
+  const [area, setArea] = useState<M.Box | null>(null);
+  const [guides, setGuides] = useState<M.Guide[]>([]);
+  const [inline, setInline] = useState<{ id: string; n: number; selectAll: boolean } | null>(null);
+  const inlineN = useRef(0);
+  const [focusId, setFocusId] = useState<{ id: string } | null>(null); // focus this element once it is drawn
   const [editText, setEditText] = useState(0);
   const textBox = useRef<HTMLTextAreaElement>(null);
   const drag = useRef<Drag | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const fromPointer = useRef(false);
   const dragN = useRef(0);
+  const pastes = useRef(0);
   const adds = useRef(0);
   const byId = new Map(elements.map((e) => [e.id, e]));
   const selected = sel.filter((id) => byId.has(id));
   const selEls = selected.map((id) => byId.get(id)!);
   const editable = !readOnly && !!onChange;
   const change = (els: El[], merge?: string) => onChange?.(els, merge);
+  const writing = editable && inline ? byId.get(inline.id) : undefined;
 
   const stageSize = () => {
     const r = stage.current?.getBoundingClientRect();
@@ -335,6 +410,113 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
     if (editText) textBox.current?.focus();
   }, [editText]);
 
+  useEffect(() => {
+    if (focusId) document.querySelector<SVGGElement>(`[data-id="${focusId.id}"]`)?.focus({ preventScroll: true });
+  }, [focusId]);
+
+  // Clipboard events reach the page's focus or selection, not always the board, so they are heard on the document.
+  const clipboard = useRef<(e: ClipboardEvent) => void>(() => {});
+  clipboard.current = (e) => {
+    const at = document.activeElement;
+    if (!editable || !e.clipboardData || !at || !svg.current?.closest(".board")?.contains(at) || at.matches("input, textarea, select")) return;
+    if (e.type === "paste") {
+      const raw = e.clipboardData.getData(CLIP);
+      if (raw) e.preventDefault(), paste(raw);
+      return;
+    }
+    const clip = M.pick(elements, selected);
+    if (!clip.length || window.getSelection()?.toString()) return; // text selected on the page is copied as usual
+    e.preventDefault();
+    const cards = Object.fromEntries(clip.flatMap((x) => { const info = x.kind === "card" && cardInfo(x); return info ? [[x.object_id!, info]] : []; }));
+    e.clipboardData.setData(CLIP, JSON.stringify({ project: projectId, cards, elements: clip.map(M.clean) }));
+    e.clipboardData.setData("text/plain", clip.map((x) => x.text?.trim()).filter(Boolean).join("\n\n"));
+    pastes.current = 0;
+    if (e.type === "cut") return del();
+    setNote(clip.length === 1 ? "Copied 1 element." : `Copied ${clip.length} elements.`);
+  };
+  useEffect(() => {
+    const on = (e: ClipboardEvent) => clipboard.current(e);
+    for (const t of ["copy", "cut", "paste"] as const) document.addEventListener(t, on);
+    return () => { for (const t of ["copy", "cut", "paste"] as const) document.removeEventListener(t, on); };
+  }, []);
+
+  // The part of the board on screen, in canvas coordinates.
+  function visible(): M.Box {
+    const { w, h } = stageSize();
+    return { x: -view.x / view.zoom, y: -view.y / view.zoom, w: w / view.zoom, h: h / view.zoom };
+  }
+  function insert(clip: El[], dx: number, dy: number, done: string) {
+    const r = M.insert(elements, clip, dx, dy);
+    if (r.elements.length > M.LIMITS.elements) return setNote(`A canvas holds at most ${M.LIMITS.elements} elements.`);
+    if (M.citations(r.elements) > M.LIMITS.cards) return setNote(`Cards may cite at most ${M.LIMITS.cards} distinct revisions.`);
+    change(r.elements);
+    setSel(r.ids);
+    setMulti(false);
+    setNote(`${done} ${clip.length === 1 ? "1 element" : `${clip.length} elements`}.`);
+    if (r.ids.length) setFocusId({ id: r.ids[0] });
+  }
+  function duplicate() {
+    const clip = M.pick(elements, selected);
+    if (clip.length) insert(clip, 24, 24, "Duplicated");
+  }
+  // Pasted elements land beside the original while it is on screen, else in the middle of the view. Entries and images
+  // of another project, private notes on a shared canvas and the canvas itself cannot be cited, so they are left out.
+  function paste(raw: string) {
+    let data: { project?: unknown; cards?: Record<string, CardInfo>; elements?: unknown } | null = null;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      // reported below
+    }
+    const all = M.parseElements(data?.elements);
+    if (!data || !all) return setNote("The clipboard has no canvas elements that can be pasted.");
+    const known = (e: El): CardInfo | undefined => {
+      const x = data.cards && Object.hasOwn(data.cards, e.object_id!) ? data.cards[e.object_id!] : undefined;
+      return x && typeof x.title === "string" && typeof x.type === "string" && typeof x.current_revision === "number" ? { title: x.title, type: x.type, current_revision: x.current_revision, removed: !!x.removed } : undefined;
+    };
+    const fits = (e: El) => {
+      if (e.kind === "image") return data.project === projectId;
+      if (e.kind !== "card") return true;
+      return data.project === projectId && !!picking && e.object_id !== picking.selfId && (picking.canvasType === "note" || (known(e) ?? cardInfo(e))?.type !== "note");
+    };
+    const clip = M.remove(all, all.filter((e) => !fits(e)).map((e) => e.id));
+    const left = all.filter((e) => !fits(e)).length;
+    const b = M.bounds(clip);
+    if (!b) return setNote("Nothing was pasted: cards and images cannot be used on this canvas.");
+    for (const e of clip) {
+      const info = e.kind === "card" ? known(e) : undefined;
+      if (info) picking?.onCardInfo(e.object_id!, info);
+    }
+    const n = ++pastes.current * 24;
+    const v = visible();
+    const mid = { x: b.x + b.w / 2 + n, y: b.y + b.h / 2 + n };
+    const near = mid.x > v.x && mid.x < v.x + v.w && mid.y > v.y && mid.y < v.y + v.h;
+    const [dx, dy] = near ? [n, n] : [v.x + v.w / 2 - mid.x + n, v.y + v.h / 2 - mid.y + n];
+    insert(clip, dx, dy, left ? `Left out ${left} that this canvas cannot use. Pasted` : "Pasted");
+  }
+
+  // Opens the text of an element: on the board, or in the inspector for the caption of a card or an image.
+  function write(e: El, selectAll = false) {
+    setSel([e.id]);
+    if (!INLINE.includes(e.kind)) return setEditText((n) => n + 1);
+    const b = inlineBox(e);
+    const v = visible();
+    if (b && (b.x < v.x || b.y < v.y || b.x + Math.min(b.w, v.w) > v.x + v.w || b.y + Math.min(b.h, v.h) > v.y + v.h)) {
+      const { w, h } = stageSize();
+      setView((o) => ({ ...o, x: w / 2 - (b.x + b.w / 2) * o.zoom, y: h / 2 - (b.y + b.h / 2) * o.zoom }));
+    }
+    setInline({ id: e.id, n: ++inlineN.current, selectAll });
+  }
+  // The space the text of an element takes: a connector's is around its middle.
+  function inlineBox(e: El): M.Box | null {
+    if (e.kind === "group") return { ...M.box(e), h: 34 };
+    if (e.kind !== "arrow") return M.box(e);
+    const [from, to] = [byId.get(e.from ?? ""), byId.get(e.to ?? "")];
+    if (!from || !to) return null;
+    const pt = M.arrowPoints(M.box(from), M.box(to));
+    return { x: (pt.x1 + pt.x2) / 2, y: (pt.y1 + pt.y2) / 2, w: 0, h: 0 };
+  }
+
   function center() {
     const { w, h } = stageSize();
     const n = adds.current++ % 6;
@@ -346,7 +528,7 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
     setSel([el.id]);
     setMenu(null);
     setNote(`Added a ${M.NAME[el.kind].toLowerCase()}.`);
-    if (TEXT_KINDS.includes(el.kind)) setEditText((n) => n + 1);
+    if (TEXT_KINDS.includes(el.kind)) write(el, true);
   }
   const addKind = (kind: "text" | "sticky" | "shape") => {
     const c = center();
@@ -406,7 +588,8 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
     }
   }
 
-  // Pointer: drag the background to pan, an element to move the selection, a handle to resize; two fingers pinch.
+  // Pointer: drag the background to pan, or with Shift or the area tool to select; an element to move the selection, a
+  // handle to resize; two fingers pinch.
   function local(x: number, y: number) {
     const r = svg.current!.getBoundingClientRect();
     return { x: x - r.left, y: y - r.top };
@@ -421,6 +604,8 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.current.size === 2) {
       const [a, b] = [...pointers.current.values()];
+      setArea(null);
+      setGuides([]);
       drag.current = { kind: "pinch", dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, mid: local((a.x + b.x) / 2, (a.y + b.y) / 2), view };
       return;
     }
@@ -439,11 +624,23 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
       else if (!selected.includes(id)) next = [id];
       setSel(next);
       setMulti(false);
-      drag.current = { kind: "move", sx: e.clientX, sy: e.clientY, origin: elements, ids: new Set(next.includes(id) ? next : []), key: `drag-${++dragN.current}`, moved: false };
+      const ids = new Set(next.includes(id) ? next : []);
+      const moving = new Set(M.pick(elements, ids).map((x) => x.id));
+      const inView = new Set(M.inArea(elements, visible()));
+      drag.current = {
+        kind: "move", sx: e.clientX, sy: e.clientY, origin: elements, ids, key: `drag-${++dragN.current}`, moved: false,
+        b: M.bounds(elements.filter((x) => moving.has(x.id))),
+        others: elements.filter((x) => inView.has(x.id) && !moving.has(x.id)).map(M.box),
+      };
       return;
     }
     if (!e.shiftKey) setSel([]);
     setMulti(false);
+    if (editable && (areaMode || e.shiftKey)) {
+      const at = local(e.clientX, e.clientY);
+      drag.current = { kind: "area", from: { x: (at.x - view.x) / view.zoom, y: (at.y - view.y) / view.zoom }, keep: e.shiftKey ? selected : [] };
+      return;
+    }
     drag.current = { kind: "pan", sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
   }
   function move(e: PointerEvent<SVGSVGElement>) {
@@ -459,6 +656,14 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
       setView({ zoom, x: mid.x - (d.mid.x - d.view.x) * (zoom / d.view.zoom), y: mid.y - (d.mid.y - d.view.y) * (zoom / d.view.zoom) });
       return;
     }
+    if (d.kind === "area") {
+      const at = local(e.clientX, e.clientY);
+      const v = viewRef.current;
+      const to = { x: (at.x - v.x) / v.zoom, y: (at.y - v.y) / v.zoom };
+      const box = { x: Math.min(d.from.x, to.x), y: Math.min(d.from.y, to.y), w: Math.abs(to.x - d.from.x), h: Math.abs(to.y - d.from.y) };
+      setArea(box);
+      return setSel([...new Set([...d.keep, ...M.inArea(elements, box)])]);
+    }
     const dx = e.clientX - d.sx;
     const dy = e.clientY - d.sy;
     const z = viewRef.current.zoom;
@@ -466,7 +671,10 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
     else if (d.kind === "resize") change(M.resize(d.origin, d.id, d.b.w + dx / z, d.b.h + dy / z), d.key);
     else if (d.ids.size && (d.moved || Math.hypot(dx, dy) > 3)) {
       d.moved = true;
-      change(M.translate(d.origin, d.ids, dx / z, dy / z), d.key);
+      // Alt moves freely.
+      const s = d.b && !e.altKey ? M.snap({ ...d.b, x: d.b.x + dx / z, y: d.b.y + dy / z }, d.others, SNAP / z) : { dx: 0, dy: 0, guides: [] };
+      setGuides(s.guides);
+      change(M.translate(d.origin, d.ids, dx / z + s.dx, dy / z + s.dy), d.key);
     }
   }
   function up(e: PointerEvent<SVGSVGElement>) {
@@ -474,6 +682,8 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
     if (pointers.current.size < 2 && drag.current?.kind === "pinch") drag.current = null;
     if (!pointers.current.size) drag.current = null;
     fromPointer.current = false;
+    setArea(null);
+    setGuides([]);
   }
 
   function focusEl(id: string) {
@@ -506,7 +716,7 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
     else if (mod && e.key.toLowerCase() === "a") setSel(elements.map((x) => x.id));
     else if (e.key === "Enter" && focused) {
       if (connecting) finishConnect(connecting, focused);
-      else setSel((s) => (s.includes(focused) ? s : [focused])), setEditText((n) => n + 1);
+      else write(byId.get(focused)!);
     } else if (e.key === " " && focused) {
       if (!e.shiftKey) setSel([focused]), setMulti(false);
       else if (!multi) setMulti(true), setSel((s) => (s.includes(focused) ? s : [...s, focused]));
@@ -524,14 +734,17 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
       if (menu) setMenu(null);
       else if (connecting) setConnecting(null), setNote("");
       else if (selected.length && !typing) setSel([]), setMulti(false);
+      else if (areaMode) setAreaMode(false);
       else if (full) setFull(false);
       else return;
       e.preventDefault();
       return;
     }
-    if (typing || !history || !mod) return;
+    if (typing || !mod) return;
     const k = e.key.toLowerCase();
-    if (k === "z" && !e.shiftKey) history.undo();
+    if (k === "d" && editable) duplicate();
+    else if (!history) return;
+    else if (k === "z" && !e.shiftKey) history.undo();
     else if ((k === "z" && e.shiftKey) || k === "y") history.redo();
     else return;
     e.preventDefault();
@@ -560,6 +773,8 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
             {picking && <Tool icon="card" label="Add card" onClick={() => setMenu(menu === "card" ? null : "card")} pressed={menu === "card"} />}
             <Tool icon="image" label="Add image" onClick={() => setMenu(menu === "image" ? null : "image")} pressed={menu === "image"} />
             <span className="sep" />
+            <Tool icon="area" label="Select an area" shortcut="Shift+drag" onClick={() => setAreaMode(!areaMode)} pressed={areaMode} />
+            <Tool icon="duplicate" label="Duplicate" shortcut="Ctrl+D" onClick={duplicate} disabled={!M.pick(elements, selected).length} />
             <Tool icon="group" label="Group" onClick={doGroup} disabled={!selEls.some((e) => e.kind !== "arrow" && e.kind !== "group")} />
             <Tool icon="ungroup" label="Ungroup" onClick={ungroup} disabled={!selEls.some((e) => e.kind === "group")} />
             <Tool icon="connect" label="Connect" onClick={startConnect} disabled={ends.length < 1 || ends.length > 2} pressed={!!connecting} />
@@ -579,7 +794,7 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
       <div className="board-stage" ref={stage} style={{ backgroundSize: `${24 * view.zoom}px ${24 * view.zoom}px`, backgroundPosition: `${view.x}px ${view.y}px` }}>
         <svg
           ref={svg}
-          className="board-svg"
+          className={`board-svg${areaMode && editable ? " picking" : ""}`}
           tabIndex={0}
           role="group"
           aria-roledescription="canvas"
@@ -590,8 +805,10 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
           onPointerUp={up}
           onPointerCancel={up}
           onDoubleClick={(e) => {
-            const id = (e.target as Element).closest?.("[data-id]")?.getAttribute("data-id");
-            if (editable && id) setSel([id]), setEditText((n) => n + 1);
+            // A captured pointer reports the board itself as the target, so the element is looked up by position.
+            const at = document.elementFromPoint?.(e.clientX, e.clientY);
+            const id = [e.target as Element, at].map((x) => x?.closest?.("[data-id]")?.getAttribute("data-id")).find(Boolean);
+            if (editable && id && byId.has(id)) write(byId.get(id)!);
           }}
           onKeyDown={canvasKey}
         >
@@ -612,7 +829,7 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
                 aria-label={editable ? describeEl(e, byId, e.kind === "card" ? cardInfo(e) : undefined) : undefined}
                 onFocus={() => focusEl(e.id)}
               >
-                <Item e={e} byId={byId} info={e.kind === "card" ? cardInfo(e) : undefined} api={api} projectId={projectId} head={head} />
+                <Item e={e.id === writing?.id ? { ...e, text: "" } : e} byId={byId} info={e.kind === "card" ? cardInfo(e) : undefined} api={api} projectId={projectId} head={head} />
               </g>
             ))}
             {editable &&
@@ -636,11 +853,16 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
                   </g>
                 );
               })}
+            {area && <rect x={area.x} y={area.y} width={area.w} height={area.h} className="cv-ui cv-area" />}
+            {guides.map((g, i) => <line key={`g-${i}`} {...g} className="cv-ui cv-guide" />)}
           </g>
         </svg>
+        {writing && inline && inlineBox(writing) && (
+          <InlineText key={inline.n} e={writing} b={inlineBox(writing)!} view={view} selectAll={inline.selectAll} onText={(text) => patch([writing.id], { text }, `inline-${inline.n}`)} onClose={() => setInline((x) => (x?.n === inline.n ? null : x))} />
+        )}
         <p id={`${uid}-help`} hidden>
           {editable
-            ? "Tab moves between elements. Arrow keys move the selection, Shift for small steps, Alt resizes. Shift+Space adds the focused element to the selection. Enter edits its text, Delete removes it. Plus, minus and 0 zoom and fit."
+            ? "Tab moves between elements. Arrow keys move the selection, Shift for small steps, Alt resizes. Shift+Space adds the focused element to the selection. Enter edits its text and Escape leaves it, Delete removes the selection. Control or Command with C, X and V copies, cuts and pastes, and with D duplicates. Plus, minus and 0 zoom and fit."
             : "Arrow keys pan. Plus, minus and 0 zoom and fit."}
         </p>
 
@@ -703,6 +925,9 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
             onPatch={patch}
             onDelete={del}
             onUngroup={ungroup}
+            arrangeable={M.units(elements, selected).length}
+            onAlign={(how) => change(M.align(elements, selected, how))}
+            onDistribute={(axis) => change(M.distribute(elements, selected, axis))}
           />
         )}
         <p className="board-note" role="status">{connecting ? "Choose the element to connect to. Escape cancels." : note}</p>
@@ -713,13 +938,18 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
 
 const TEXT_LABEL: Record<M.Kind, string> = { text: "Text", sticky: "Text", shape: "Text", group: "Label", image: "Alt text", card: "Caption", arrow: "Label" };
 
-function Inspector({ els, info, textBox, onPatch, onDelete, onUngroup }: {
+const ALIGN: [M.Align, string][] = [["left", "Align left"], ["center", "Align centers"], ["right", "Align right"], ["top", "Align top"], ["middle", "Align middles"], ["bottom", "Align bottom"]];
+
+function Inspector({ els, info, textBox, onPatch, onDelete, onUngroup, arrangeable, onAlign, onDistribute }: {
   els: El[];
   info?: CardInfo;
   textBox: RefObject<HTMLTextAreaElement | null>;
   onPatch: (ids: string[], p: Partial<El>, merge?: string) => void;
   onDelete: () => void;
   onUngroup: () => void;
+  arrangeable: number; // how many parts of the selection move on their own
+  onAlign: (how: M.Align) => void;
+  onDistribute: (axis: "x" | "y") => void;
 }) {
   const one = els.length === 1 ? els[0] : null;
   const ids = els.map((e) => e.id);
@@ -769,6 +999,13 @@ function Inspector({ els, info, textBox, onPatch, onDelete, onUngroup }: {
             <button key={c} type="button" className="swatch" aria-label={c[0].toUpperCase() + c.slice(1)} aria-pressed={color === c} style={{ background: M.PALETTE[c].fill, borderColor: M.PALETTE[c].stroke }} onClick={() => onPatch(ids, { color: c })} />
           ))}
         </fieldset>
+      )}
+      {arrangeable > 1 && (
+        <div className="arrange" role="group" aria-label="Arrange">
+          {ALIGN.map(([how, label]) => <Tool key={how} icon={how} label={label} onClick={() => onAlign(how)} />)}
+          <Tool icon="spreadX" label="Distribute horizontally" onClick={() => onDistribute("x")} disabled={arrangeable < 3} />
+          <Tool icon="spreadY" label="Distribute vertically" onClick={() => onDistribute("y")} disabled={arrangeable < 3} />
+        </div>
       )}
       <div className="actions">
         {one?.kind === "group" && <button type="button" className="secondary small" onClick={onUngroup}>Ungroup</button>}
