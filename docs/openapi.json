@@ -1,0 +1,3078 @@
+{
+  "openapi": "3.1.0",
+  "jsonSchemaDialect": "https://spec.openapis.org/oas/3.1/dialect/base",
+  "info": {
+    "title": "Cellar REST API",
+    "version": "1",
+    "summary": "Identities, projects, access, versioned objects, artifact metadata and links, search and budgeted context.",
+    "description": "JSON REST API served under `/api/v1`, plus the unauthenticated `GET /health`.\n\nEvery `/api/v1` operation except `GET /api/v1/auth`, `POST /api/v1/auth/login` and `POST /api/v1/auth/logout` requires `Authorization: Bearer <token>`, or, for the owner's web view when a password or OIDC sign-in is enabled, a session cookie sent without any `Authorization` header. A rejected or empty `Authorization` header never falls back to the cookie. A cookie-authenticated request with a method other than GET or HEAD must carry the configured public origin in `Origin`, and `Sec-Fetch-Site`, when sent, must be `same-origin`; otherwise it is `403`. The bearer token is the owner's or a client's. It is checked against the database on every request, so revocation and access removal apply to the next request. Request bodies are a single JSON object with `Content-Type: application/json`, at most 1 MiB, with no unknown fields, except artifact uploads, whose body is the raw file. Times are RFC 3339 in UTC. Every response carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.\n\nA project the caller cannot access is reported as `404`, never `403`. Clients never see private notes: a note is `404` to them and absent from listings, search and context.\n\nA method the router does not serve on a known path is answered by Go's router with a plain-text `405` and an `Allow` header, not with the JSON error shape.\n\nTwo other protocols share the application port and are **not** REST, so they are not described as operations here:\n\n- `GET /api/v1/live` is a WebSocket for the owner's web view that announces committed writes. See [Live updates](api.md#live-updates).\n- `/mcp` serves the Model Context Protocol over Streamable HTTP (JSON-RPC). It accepts bearer tokens only, never the session cookie. See [MCP](mcp.md).\n- `GET /auth/oidc/login` and `GET /auth/oidc/callback` are browser redirects of the optional OIDC sign-in. See [SSO](sign-in.md#sso-with-openid-connect)."
+  },
+  "externalDocs": {
+    "description": "Running Cellar: setup, API notes, MCP and live updates",
+    "url": "api.md"
+  },
+  "servers": [
+    {"url": "http://127.0.0.1:8080", "description": "Local development"}
+  ],
+  "security": [{"bearer": []}, {"session": []}],
+  "tags": [
+    {"name": "health", "description": "Liveness of the server and its database"},
+    {"name": "identity", "description": "The caller, and client identities with their access"},
+    {"name": "auth", "description": "Optional password and OIDC sign-in for the owner's web view, and the owner's approval of MCP clients. The OIDC login and callback are browser redirects and `/oauth` is OAuth 2.1, not REST.", "externalDocs": {"url": "sign-in.md"}},
+    {"name": "projects", "description": "Projects"},
+    {"name": "objects", "description": "Versioned documents, notes, findings, decisions, handoffs and skills"},
+    {"name": "global", "description": "Owner-wide memory independent of projects: versioned Markdown context, decisions, findings and skills, read by clients with `full` or `read` access and written by those with `full`"},
+    {"name": "artifacts", "description": "Immutable, versioned project files: raw streaming uploads, metadata, activity, the owner's size-bounded base64 preview content and short-lived links to the separate artifact origin. The application origin never serves raw artifact bytes."},
+    {"name": "trash", "description": "Everything deleted, kept for 30 days, and the log of the changes that leave no revision"},
+    {"name": "retrieval", "description": "Local full-text search and budgeted context"},
+    {"name": "semantic", "description": "Owner-only opt-in, for the whole server, to an embedding profile for semantic search. The owner stores each profile with its key; the API never returns a key."},
+    {"name": "live", "description": "WebSocket change notices for the owner's web view. Not REST.", "externalDocs": {"url": "api.md#live-updates"}},
+    {"name": "mcp", "description": "Model Context Protocol over Streamable HTTP at `/mcp`. Not REST.", "externalDocs": {"url": "mcp.md"}}
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "getHealth",
+        "tags": ["health"],
+        "summary": "Check the server and its database",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The database answers.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Health"}}}
+          },
+          "503": {
+            "description": "The database does not answer within 2 seconds. Code `unavailable`.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/auth": {
+      "get": {
+        "operationId": "getAuthStatus",
+        "tags": ["auth"],
+        "summary": "Report which sign-in methods are enabled and whether the request has a session",
+        "description": "Needs no credentials, so the web view can offer the right sign-in methods. `session` is present only when the request carries a live session cookie. It never reveals the username, issuer, client or subject.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Sign-in state.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AuthStatus"}}}
+          },
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "login",
+        "tags": ["auth"],
+        "summary": "Sign the owner in with the configured username and password",
+        "description": "Sets the session cookie. Requires the configured public origin in `Origin`. Ten wrong attempts within a minute, from everyone together, refuse further ones until the minute passes; Tokens are unaffected. `404` while OIDC is configured, which replaces the password.",
+        "security": [],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {
+          "type": "object",
+          "required": ["username", "password"],
+          "additionalProperties": false,
+          "properties": {"username": {"type": "string"}, "password": {"type": "string"}}
+        }}}},
+        "responses": {
+          "200": {
+            "description": "Signed in; the response sets the cookie.",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["expires_at"],
+              "additionalProperties": false,
+              "properties": {"expires_at": {"type": "string", "format": "date-time", "description": "Absolute end of the session."}}
+            }}}
+          },
+          "400": {"description": "Malformed body. Code `invalid_json`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "401": {"description": "Wrong username or password. Code `unauthenticated`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "403": {"description": "`Origin` is not the configured public origin. Code `forbidden`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "404": {"description": "Password sign-in is not enabled. Code `not_found`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "413": {"description": "Body too large. Code `too_large`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "415": {"description": "Not `application/json`. Code `unsupported_media_type`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "429": {"description": "Too many wrong attempts; see `Retry-After`. Code `rate_limited`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/oauth/request": {
+      "get": {
+        "operationId": "getOAuthRequest",
+        "tags": ["auth"],
+        "summary": "Describe an MCP client's sign-in request to the owner",
+        "description": "Owner only. `client_name` is what the application calls itself: nothing verifies it.",
+        "parameters": [{
+          "name": "request",
+          "in": "query",
+          "required": true,
+          "description": "The client's authorization request: the whole query string it sent to `/oauth/authorize`, encoded as one value.",
+          "schema": {"type": "string"}
+        }],
+        "responses": {
+          "200": {
+            "description": "The request is valid.",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["client_name", "redirect_uri"],
+              "additionalProperties": false,
+              "properties": {"client_name": {"type": "string"}, "redirect_uri": {"type": "string"}}
+            }}}
+          },
+          "400": {"description": "Invalid request. Code `invalid`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"description": "The caller is not the owner. Code `forbidden`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "404": {"description": "`CELLAR_PUBLIC_URL` is not set, so MCP sign-in is off. Code `not_found`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/oauth/decision": {
+      "post": {
+        "operationId": "decideOAuthRequest",
+        "tags": ["auth"],
+        "summary": "Allow or refuse an MCP client's sign-in request",
+        "description": "Owner only. When allowed, the application connects as the active client `client_id`, whose access does not change, or as a new client `name` with `access`. The new client is created when the application redeems the code, within a minute.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {
+          "type": "object",
+          "required": ["request", "allow"],
+          "additionalProperties": false,
+          "properties": {
+            "request": {"type": "string", "description": "The authorization request's query string."},
+            "allow": {"type": "boolean"},
+            "client_id": {"type": "string", "description": "An existing client. Excludes the fields below."},
+            "name": {"type": "string"},
+            "access": {"$ref": "#/components/schemas/ClientAccess"}
+          }
+        }}}},
+        "responses": {
+          "200": {
+            "description": "Navigate the browser to `redirect_to`, which hands the application its code or the refusal.",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["redirect_to"],
+              "additionalProperties": false,
+              "properties": {"redirect_to": {"type": "string"}}
+            }}}
+          },
+          "400": {"description": "Invalid request, body, client name or access. Code `invalid` or `invalid_json`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"description": "The caller is not the owner, or a cookie-authenticated request came from another origin. Code `forbidden`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "404": {"description": "Unknown client, or MCP sign-in is off. Code `not_found`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "409": {"description": "The client is revoked, or too many sign-ins are in progress. Code `conflict`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "413": {"description": "Body too large. Code `too_large`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "415": {"description": "Not `application/json`. Code `unsupported_media_type`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "operationId": "logout",
+        "tags": ["auth"],
+        "summary": "End the request's session and clear its cookie",
+        "description": "Takes no body and no `Authorization` header. Ends the session named by the cookie, if any, and answers with an expired cookie. Idempotent. Requires the configured public origin in `Origin`, so another site cannot sign the owner out. It does not sign out of the provider.",
+        "security": [],
+        "responses": {
+          "204": {"description": "No session remains for this cookie."},
+          "403": {
+            "description": "`Origin` is not the configured public origin, or `Sec-Fetch-Site` is not `same-origin`. Code `forbidden`.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "No sign-in method with a session is enabled. Code `not_found`.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/me": {
+      "get": {
+        "operationId": "getMe",
+        "tags": ["identity"],
+        "summary": "Return the caller's identity",
+        "responses": {
+          "200": {
+            "description": "The authenticated owner or client.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Me"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/me/preferences": {
+      "put": {
+        "operationId": "setPreferences",
+        "tags": ["identity"],
+        "summary": "Replace the owner's display choices, the same in every browser",
+        "description": "Owner only.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Preferences"}, "example": {"theme": "dark", "map": true}}}},
+        "responses": {
+          "200": {
+            "description": "The stored choices.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Preferences"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/download": {
+      "get": {
+        "operationId": "download",
+        "tags": ["identity"],
+        "summary": "Download everything as a ZIP of readable files",
+        "description": "Owner only. The current entries of Global and of every project as Markdown, private notes included, canvases as JSON Canvas and artifacts as they are. Earlier revisions and the trash are left out, and it cannot be imported. A failure on the way cuts the connection.",
+        "responses": {
+          "200": {
+            "description": "The ZIP, named after the day.",
+            "content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/clients": {
+      "get": {
+        "operationId": "listClients",
+        "tags": ["identity"],
+        "summary": "List clients, including revoked ones",
+        "description": "Owner only. Oldest first.",
+        "responses": {
+          "200": {
+            "description": "Every client.",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["clients"],
+              "additionalProperties": false,
+              "properties": {"clients": {"type": "array", "items": {"$ref": "#/components/schemas/Principal"}}}
+            }}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      },
+      "post": {
+        "operationId": "createClient",
+        "tags": ["identity"],
+        "summary": "Create a client identity",
+        "description": "Owner only. The token is returned once and cannot be read again.",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {
+            "schema": {
+              "type": "object",
+              "required": ["name", "access"],
+              "additionalProperties": false,
+              "properties": {"name": {"$ref": "#/components/schemas/Name"}, "access": {"$ref": "#/components/schemas/ClientAccess"}}
+            },
+            "example": {"name": "Survey laptop", "access": "projects"}
+          }}
+        },
+        "responses": {
+          "201": {
+            "description": "The new client and its token.",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["client", "token"],
+              "additionalProperties": false,
+              "properties": {
+                "client": {"$ref": "#/components/schemas/Principal"},
+                "token": {"type": "string", "pattern": "^cellar_[A-Za-z0-9_-]{43}$", "description": "Bearer token, shown only once."}
+              }
+            }}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/clients/{id}": {
+      "delete": {
+        "operationId": "revokeClient",
+        "tags": ["identity"],
+        "summary": "Revoke a client permanently",
+        "description": "Owner only. The identity remains for attribution. Revoking an already revoked client succeeds and keeps the original time.",
+        "parameters": [{"$ref": "#/components/parameters/ClientIDPath"}],
+        "responses": {
+          "204": {"description": "Revoked."},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/clients/{id}/access": {
+      "parameters": [{"name": "id", "in": "path", "required": true, "description": "Client ID.", "schema": {"$ref": "#/components/schemas/ID"}}],
+      "put": {
+        "operationId": "setClientAccess",
+        "tags": ["identity"],
+        "summary": "Change what a client may do",
+        "description": "Owner only. Applies from the client's next request, in every project. A revoked client is `409`.",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {
+            "schema": {
+              "type": "object",
+              "required": ["access"],
+              "additionalProperties": false,
+              "properties": {"access": {"$ref": "#/components/schemas/ClientAccess"}}
+            },
+            "example": {"access": "read"}
+          }}
+        },
+        "responses": {
+          "204": {"description": "The client has this access."},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/overview": {
+      "get": {
+        "operationId": "getOverview",
+        "tags": ["global"],
+        "summary": "Bounded workspace graph for the owner's home view",
+        "description": "Owner only; clients get `403`. Returns the `limit` most recently changed nodes across every project and global memory, newest first by `updated_at`, then by `kind` and `id`: the current revision of each unremoved object (private notes and canvases included), every artifact, and each unremoved global memory entry. Nodes carry metadata only, never bodies, fields, digests, grants or credentials; read details by `id` and `revision` from the object, artifact or global endpoints. Group nodes with `project_id` (empty for global memory) and the project list from `GET /api/v1/projects`. `edges` are the links stored in each returned object's current revision whose target is also returned: `reference` for a cited object, including canvas cards, and `image` for an artifact shown on a canvas. Nothing is inferred, and global memory has no edges. Edges are ordered by `from`, `kind`, `to`, `revision` and `section` and capped at 2,000. With `project` the graph covers that project only and leaves out global memory. Reads stored data only; it never calls an embedding provider.",
+        "parameters": [
+          {"name": "project", "in": "query", "description": "Project slug or ID to focus on. Unknown is `404`.", "schema": {"type": "string"}},
+          {"name": "limit", "in": "query", "description": "Maximum nodes. Default 200.", "schema": {"type": "integer", "minimum": 1, "maximum": 500, "default": 200}}
+        ],
+        "responses": {
+          "200": {
+            "description": "The graph. `truncated` or `edges_truncated` is true when more nodes or edges existed.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Overview"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects": {
+      "get": {
+        "operationId": "listProjects",
+        "tags": ["projects"],
+        "summary": "List projects",
+        "description": "Every project, for the owner and for any client. Ordered by slug.",
+        "responses": {
+          "200": {
+            "description": "The projects.",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["projects"],
+              "additionalProperties": false,
+              "properties": {"projects": {"type": "array", "items": {"$ref": "#/components/schemas/Project"}}}
+            }}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      },
+      "post": {
+        "operationId": "createProject",
+        "tags": ["projects"],
+        "summary": "Create a project",
+        "description": "For the owner or a client with `full` access (`403` otherwise).",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {
+            "schema": {
+              "type": "object",
+              "required": ["slug", "name"],
+              "additionalProperties": false,
+              "properties": {
+                "slug": {"$ref": "#/components/schemas/Slug"},
+                "name": {"$ref": "#/components/schemas/Name"}
+              }
+            },
+            "example": {"slug": "harbor-survey", "name": "Harbor survey"}
+          }}
+        },
+        "responses": {
+          "201": {
+            "description": "The new project.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Project"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}],
+      "get": {
+        "operationId": "getProject",
+        "tags": ["projects"],
+        "summary": "Get a project by ID or slug",
+        "responses": {
+          "200": {
+            "description": "The project.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Project"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      },
+      "put": {
+        "operationId": "updateProject",
+        "tags": ["projects"],
+        "summary": "Change a project's slug and name",
+        "description": "For the owner or a client with `full` access (`403` otherwise). The ID, access and content stay; references by the old slug stop resolving. A slug already in use is `409`.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {
+          "type": "object",
+          "required": ["slug", "name"],
+          "additionalProperties": false,
+          "properties": {"slug": {"type": "string"}, "name": {"type": "string"}}
+        }}}},
+        "responses": {
+          "200": {
+            "description": "The project as it is now.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Project"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      },
+      "delete": {
+        "operationId": "deleteProject",
+        "tags": ["projects"],
+        "summary": "Move a project to the trash",
+        "description": "For the owner or a client with `full` access (`403` otherwise). It disappears with everything in it and its artifact pages stop working, until it is restored or, after 30 days, deleted for good. Its slug stays taken.",
+        "responses": {
+          "204": {"description": "In the trash."},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/trash": {
+      "get": {
+        "operationId": "listTrash",
+        "tags": [
+          "trash"
+        ],
+        "summary": "List what is in the trash, most recently deleted first",
+        "description": "For the owner or a client with `full` access (`403` otherwise). What belongs to a project that is in the trash too goes with it and is not listed. Clients do not see private notes.",
+        "responses": {
+          "200": {
+            "description": "Everything in the trash.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TrashItem"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/v1/trash/{id}/restore": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "ID of the project, artifact, object or global entry.",
+          "schema": {
+            "$ref": "#/components/schemas/ID"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "restoreTrash",
+        "tags": [
+          "trash"
+        ],
+        "summary": "Bring a project or an artifact back from the trash",
+        "description": "For the owner or a client with `full` access (`403` otherwise). It returns as it was, with its history, slug and page address. `409` for an artifact whose project is in the trash. No request body.",
+        "responses": {
+          "204": {
+            "description": "Restored."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/v1/trash/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "ID of the project, artifact, object or global entry.",
+          "schema": {
+            "$ref": "#/components/schemas/ID"
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "purgeTrash",
+        "tags": [
+          "trash"
+        ],
+        "summary": "Delete something in the trash for good",
+        "description": "Owner only. It cannot be undone. A project's slug can be used again.",
+        "responses": {
+          "204": {
+            "description": "Deleted for good."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/v1/log": {
+      "get": {
+        "operationId": "listLog",
+        "tags": [
+          "trash"
+        ],
+        "summary": "List the changes that leave no revision, newest first",
+        "description": "For the owner or a client with `full` access (`403` otherwise). Project renames, artifact page changes, deletions and restorations. Deleting something for good leaves only that entry about it. Unknown or repeated query parameters are `400`.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Project ID or slug; without it, every project, deleted ones included.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only changes with a lower ID: the last one of the previous page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "At most `limit` changes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "changes"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "changes": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/LogEntry"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/v1/log/{id}/revert": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "ID of the change.",
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      ],
+      "post": {
+        "operationId": "revertChange",
+        "tags": [
+          "trash"
+        ],
+        "summary": "Put back what one change replaced",
+        "description": "For the owner or a client with `full` access (`403` otherwise). For a `rename`, a `page` change or a `delete`; any other is `400`. `409` when it has changed since. The reversal is a new change. No request body.",
+        "responses": {
+          "204": {
+            "description": "Reverted."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/history": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}],
+      "get": {
+        "operationId": "getHistory",
+        "tags": ["objects"],
+        "summary": "List every revision in a project, newest first",
+        "description": "Owner only. Includes notes and removals. Not paginated.",
+        "responses": {
+          "200": {
+            "description": "Every revision.",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["changes"],
+              "additionalProperties": false,
+              "properties": {"changes": {"type": "array", "items": {"$ref": "#/components/schemas/Change"}}}
+            }}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}/history/artifacts": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}],
+      "get": {
+        "operationId": "getArtifactHistory",
+        "tags": ["artifacts"],
+        "summary": "List every artifact revision in a project, newest first",
+        "description": "Owner only. The artifact counterpart of `getHistory`, in the same order (`created_at` descending), so the two lists can be merged into one activity feed. Revision `1` is the upload that created the artifact. Metadata only. Not paginated. Unknown query parameters are `400`.",
+        "responses": {
+          "200": {
+            "description": "Every artifact revision.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ArtifactRevisions"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}/search": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}],
+      "get": {
+        "operationId": "search",
+        "tags": ["retrieval"],
+        "summary": "Search current revisions",
+        "description": "Local SQLite FTS5 over the title, body and handoff fields of each object's current revision. Every word must match. Each word becomes a phrase of its letters and digits, so operators and quotes have no special meaning. Ranked by BM25 with titles weighted above bodies. If the owner enabled an embedding profile (`PUT /api/v1/semantic`), the query is also sent to that profile's provider and matching passages of current, shared revisions are fused in by reciprocal rank, so a result may match in meaning without containing every word. Semantic results count only when their revision is still current. If the provider fails, is rate limited or takes longer than 1.5 seconds, the response is the local result. Removed objects and older revisions are not searchable; clients never find notes.",
+        "parameters": [
+          {"name": "q", "in": "query", "required": true, "description": "Plain text, at most 1,000 UTF-8 bytes. Only the first 32 words count. Needs at least one letter or digit.", "schema": {"type": "string", "minLength": 1, "maxLength": 1000}, "example": "G-7 drift"},
+          {"name": "limit", "in": "query", "description": "Maximum results. Default 10.", "schema": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Hits, best first.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SearchResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}/context": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}],
+      "get": {
+        "operationId": "getContext",
+        "tags": ["retrieval"],
+        "summary": "Return a token-budgeted summary for resuming work",
+        "description": "The body is compact JSON of at most `max_tokens` tokens counted with the `cl100k_base` encoding over the exact bytes served, with no trailing newline. `<` and `>` are escaped as `\\u003c` and `\\u003e`. The project's `skills` are named first, within a quarter of the budget. Groups follow priority: handoffs, decisions, findings, documents. Private notes are never included, even for the owner. If the owner enabled an embedding profile, a non-blank `task` is also sent to that profile's provider and its matches are fused into the ranking of each group; `search_modes` then includes `semantic`, counted within `max_tokens`. Provider failures, rate limits and timeouts fall back to the local ranking. A budget below the project's minimal payload is `400`.",
+        "parameters": [
+          {"name": "task", "in": "query", "description": "Optional plain text, at most 1,000 UTF-8 bytes. Matching objects come first in each group.", "schema": {"type": "string", "maxLength": 1000}},
+          {"name": "max_tokens", "in": "query", "description": "Token budget for the whole payload. Default 2,000.", "schema": {"type": "integer", "minimum": 1, "maximum": 32000, "default": 2000}}
+        ],
+        "responses": {
+          "200": {
+            "description": "The context payload.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Context"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/semantic": {
+      "get": {
+        "operationId": "getSemantic",
+        "tags": ["semantic"],
+        "summary": "Show the semantic search state and the embedding profiles",
+        "description": "Owner only. Lists every embedding profile with its destination, model and dimensions, never its key, each profile's test state, and the active profile's indexer progress. An enabled profile that is missing or could not be loaded reports `unavailable`. Local search remains available.",
+        "responses": {
+          "200": {"$ref": "#/components/responses/SemanticStatus"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      },
+      "put": {
+        "operationId": "activateSemantic",
+        "tags": ["semantic"],
+        "summary": "Activate a tested profile",
+        "description": "Owner only. Activates a profile that passed `POST /api/v1/semantic/test` since its last activation, test failure or disable; otherwise `409`. Each passing test allows one activation. The previous profile's indexing and queries are drained first. Activating the active profile changes nothing. Every project is indexed, including those created later.",
+        "requestBody": {"$ref": "#/components/requestBodies/SemanticProfile"},
+        "responses": {
+          "200": {"$ref": "#/components/responses/SemanticStatus"},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/Internal"},
+          "503": {"$ref": "#/components/responses/ShuttingDown"},
+          "504": {"$ref": "#/components/responses/Timeout"}
+        }
+      },
+      "delete": {
+        "operationId": "disableSemantic",
+        "tags": ["semantic"],
+        "summary": "Disable semantic search",
+        "description": "Owner only. Cancels running tests, stops indexing and queries and withdraws unused test approvals. Returns once no provider call is in flight. Idempotent. No request body.",
+        "responses": {
+          "200": {"$ref": "#/components/responses/SemanticStatus"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"},
+          "503": {"$ref": "#/components/responses/ShuttingDown"},
+          "504": {"$ref": "#/components/responses/Timeout"}
+        }
+      }
+    },
+    "/api/v1/semantic/test": {
+      "post": {
+        "operationId": "testSemantic",
+        "tags": ["semantic"],
+        "summary": "Test a profile with the fixed sample",
+        "description": "Owner only. Sends the fixed, nonsensitive sample `Cellar semantic search connection test.` to the profile's provider once as a passage and once as a query and checks both vectors. No project content is sent. Starting a test withdraws any earlier approval of the profile. Disabling semantic search during the test cancels it (`409`). The whole test, including waiting for other changes, is bounded at 45 seconds (`504`).",
+        "requestBody": {"$ref": "#/components/requestBodies/SemanticProfile"},
+        "responses": {
+          "200": {"$ref": "#/components/responses/SemanticStatus"},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/Internal"},
+          "502": {
+            "description": "The provider failed the sample. Code `test_failed`; the message ends with the failure category of this attempt, never the provider's message.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": {"code": "test_failed", "message": "embedding profile test failed: rate_limited"}}}}
+          },
+          "503": {"$ref": "#/components/responses/ShuttingDown"},
+          "504": {"$ref": "#/components/responses/Timeout"}
+        }
+      }
+    },
+    "/api/v1/semantic/profiles/{name}": {
+      "parameters": [{"name": "name", "in": "path", "required": true, "description": "1 to 64 lowercase letters, digits, dots, hyphens or underscores, starting with a letter or digit.", "schema": {"type": "string"}}],
+      "put": {
+        "operationId": "saveSemanticProfile",
+        "tags": ["semantic"],
+        "summary": "Add or change an embedding profile",
+        "description": "Owner only. Stores a provider and its key without contacting it, and withdraws the profile's test approval. Without `api_key` the stored key is kept, unless the provider or the endpoint changes. The active profile accepts only a new key, which takes effect at once; any other change is `409`. No response contains a key.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SemanticProfileInput"}}}},
+        "responses": {
+          "200": {"$ref": "#/components/responses/SemanticStatus"},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/Internal"},
+          "503": {"$ref": "#/components/responses/ShuttingDown"},
+          "504": {"$ref": "#/components/responses/Timeout"}
+        }
+      },
+      "delete": {
+        "operationId": "deleteSemanticProfile",
+        "tags": ["semantic"],
+        "summary": "Delete an embedding profile and its key",
+        "description": "Owner only. `409` while the profile is active. No request body.",
+        "responses": {
+          "200": {"$ref": "#/components/responses/SemanticStatus"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"},
+          "503": {"$ref": "#/components/responses/ShuttingDown"},
+          "504": {"$ref": "#/components/responses/Timeout"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}/objects": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}],
+      "get": {
+        "operationId": "listObjects",
+        "tags": ["objects"],
+        "summary": "List objects at their current revision",
+        "parameters": [
+          {"name": "type", "in": "query", "description": "Only objects of this type.", "schema": {"$ref": "#/components/schemas/ObjectType"}},
+          {"name": "include_removed", "in": "query", "description": "`true` also lists removed objects. Any other value is false.", "schema": {"type": "boolean", "default": false}},
+          {"name": "excerpt", "in": "query", "description": "`true` adds `excerpt` to each object that is not removed: a short plain-text line from the current body, or a handoff's `next_action` when the body has no text, or a skill's description. Any other value is false and leaves the response unchanged.", "schema": {"type": "boolean", "default": false}}
+        ],
+        "responses": {
+          "200": {
+            "description": "One summary per object, ordered by ID.",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["objects"],
+              "additionalProperties": false,
+              "properties": {"objects": {"type": "array", "items": {"$ref": "#/components/schemas/Change"}}}
+            }}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      },
+      "post": {
+        "operationId": "createObject",
+        "tags": ["objects"],
+        "summary": "Create an object at revision 1",
+        "description": "The owner, or a client that may write (`403` with `read` access). Only the owner can create notes (`403` for a client).",
+        "parameters": [{"$ref": "#/components/parameters/IdempotencyKey"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {
+            "schema": {"$ref": "#/components/schemas/CreateObject"},
+            "example": {
+              "type": "decision",
+              "title": "Replace gauge G-7 before March",
+              "body": "The drift exceeds the survey tolerance.",
+              "references": [{"object_id": "0196f0c2-7a10-7c3e-9b1d-2f4a6c8e0a11", "revision": 1, "section": "Findings"}]
+            }
+          }}
+        },
+        "responses": {
+          "201": {
+            "description": "The object at revision 1, or the original result of a replayed idempotent request.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Object"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}/objects/{object}": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}, {"$ref": "#/components/parameters/ObjectID"}],
+      "get": {
+        "operationId": "getObject",
+        "tags": ["objects"],
+        "summary": "Get one revision of an object",
+        "parameters": [{"$ref": "#/components/parameters/Revision"}],
+        "responses": {
+          "200": {
+            "description": "The requested revision, or the current one.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Object"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}/objects/{object}/section": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}, {"$ref": "#/components/parameters/ObjectID"}],
+      "get": {
+        "operationId": "readSection",
+        "tags": ["objects"],
+        "summary": "Read one Markdown section of a revision",
+        "description": "The content under the first ATX heading whose text is `name`, up to the next heading of the same or a higher level. Lines inside code fences are content. A missing section is `404`.",
+        "parameters": [
+          {"name": "name", "in": "query", "required": true, "description": "Exact heading text.", "schema": {"type": "string"}, "example": "Findings"},
+          {"$ref": "#/components/parameters/Revision"}
+        ],
+        "responses": {
+          "200": {
+            "description": "The section.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Section"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}/objects/{object}/revisions": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}, {"$ref": "#/components/parameters/ObjectID"}],
+      "get": {
+        "operationId": "listRevisions",
+        "tags": ["objects"],
+        "summary": "List every revision of an object, oldest first",
+        "responses": {
+          "200": {
+            "description": "Every revision.",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["revisions"],
+              "additionalProperties": false,
+              "properties": {"revisions": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/Change"}}}
+            }}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      },
+      "post": {
+        "operationId": "updateObject",
+        "tags": ["objects"],
+        "summary": "Write a new revision",
+        "description": "The owner, or a client that may write (`403` with `read` access); notes are owner only. `expected_revision` must be the current revision, otherwise `409` with `error.current_revision`. The type cannot change. A removed object only changes through undo (`409`).",
+        "parameters": [{"$ref": "#/components/parameters/IdempotencyKey"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {
+            "schema": {"$ref": "#/components/schemas/UpdateObject"},
+            "example": {"expected_revision": 1, "title": "Tide gauge review", "body": "## Findings\n\nGauge G-7 drifts 9 mm per month."}
+          }}
+        },
+        "responses": {
+          "201": {
+            "description": "The new revision, or the original result of a replayed idempotent request.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Object"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}/objects/{object}/undo": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}, {"$ref": "#/components/parameters/ObjectID"}],
+      "post": {
+        "operationId": "undoObject",
+        "tags": ["objects"],
+        "summary": "Revert the current revision by adding a new one",
+        "description": "For the owner or a client with `full` access (`403` otherwise). Undoing revision `n` copies revision `n-1`. Undoing revision 1 moves the object to the trash; undoing a removal or an earlier undo restores the previous content.",
+        "parameters": [{"$ref": "#/components/parameters/IdempotencyKey"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {
+            "schema": {
+              "type": "object",
+              "required": ["expected_revision"],
+              "additionalProperties": false,
+              "properties": {"expected_revision": {"$ref": "#/components/schemas/ExpectedRevision"}}
+            },
+            "example": {"expected_revision": 2}
+          }}
+        },
+        "responses": {
+          "201": {
+            "description": "The new revision, or the original result of a replayed idempotent request.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Object"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}/objects/{object}/delete": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}, {"$ref": "#/components/parameters/ObjectID"}],
+      "post": {
+        "operationId": "deleteObject",
+        "tags": ["objects"],
+        "summary": "Move an object to the trash",
+        "description": "For the owner or a client with `full` access (`403` otherwise). Adds a revision with the same content that removes the object from lists, search and context. `POST /api/v1/trash/{id}/restore`, or undoing that revision, brings it back for 30 days; then it is deleted for good. `cited_by` in the response counts the entries that still cite it.",
+        "parameters": [{"$ref": "#/components/parameters/IdempotencyKey"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {
+            "schema": {
+              "type": "object",
+              "required": ["expected_revision"],
+              "additionalProperties": false,
+              "properties": {"expected_revision": {"$ref": "#/components/schemas/ExpectedRevision"}}
+            },
+            "example": {"expected_revision": 2}
+          }}
+        },
+        "responses": {
+          "201": {
+            "description": "The new revision, or the original result of a replayed idempotent request.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Object"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}/canvases": {
+      "parameters": [
+        {"$ref": "#/components/parameters/ProjectRef"}
+      ],
+      "post": {
+        "operationId": "createCanvas",
+        "tags": ["objects"],
+        "summary": "Create a canvas at revision 1",
+        "description": "A canvas is a document (the default, shared with clients) or a note (owner only) whose content is a `Canvas`. Images must name artifacts of the project and cards objects of the project; revisions left at 0 are pinned to the current ones. Equivalent to creating the object with `fields.canvas`, and shares its idempotency keys.",
+        "parameters": [
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["title", "canvas"],
+                "additionalProperties": false,
+                "properties": {
+                  "type": {"type": "string", "enum": ["document", "note"], "default": "document"},
+                  "title": {"$ref": "#/components/schemas/Name"},
+                  "canvas": {"$ref": "#/components/schemas/Canvas"}
+                }
+              },
+              "example": {
+                "type": "document",
+                "title": "G-7 evidence map",
+                "canvas": {
+                  "version": 1,
+                  "elements": [
+                    {"id": "g1", "kind": "group", "x": 0, "y": 0, "width": 640, "height": 320, "text": "Gauge G-7"},
+                    {"id": "s1", "kind": "sticky", "x": 20, "y": 40, "width": 200, "height": 120, "text": "Drift 4 mm per month", "color": "yellow", "parent": "g1"},
+                    {"id": "c1", "kind": "card", "x": 300, "y": 40, "width": 240, "height": 120, "object_id": "0196f0c2-7a10-7c3e-9b1d-2f4a6c8e0a11", "section": "Findings", "parent": "g1"},
+                    {"id": "a1", "kind": "arrow", "from": "s1", "to": "c1", "text": "evidence"}
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The canvas at revision 1, or the original result of a replayed idempotent request.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/CanvasObject"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}/objects/{object}/canvas": {
+      "parameters": [
+        {"$ref": "#/components/parameters/ProjectRef"},
+        {"$ref": "#/components/parameters/ObjectID"}
+      ],
+      "get": {
+        "operationId": "getCanvas",
+        "tags": ["objects"],
+        "summary": "Get one revision of a canvas, decoded",
+        "description": "`400` when the object is not a canvas.",
+        "parameters": [
+          {"$ref": "#/components/parameters/Revision"}
+        ],
+        "responses": {
+          "200": {
+            "description": "The requested revision, or the current one.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/CanvasObject"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      },
+      "post": {
+        "operationId": "applyCanvas",
+        "tags": ["objects"],
+        "summary": "Apply a batch of element upserts and deletes as one revision",
+        "description": "Each upsert replaces the element with the same ID in place, or appends it. Each delete removes an existing element; nothing that refers to it is removed, so the batch must also delete or change arrows and children that would dangle. An element may appear only once per batch. A non-empty `title` renames the canvas. The result must be a valid canvas, otherwise nothing is written. `409` with `current_revision` when `expected_revision` is stale.",
+        "parameters": [
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["expected_revision"],
+                "additionalProperties": false,
+                "properties": {
+                  "expected_revision": {"$ref": "#/components/schemas/ExpectedRevision"},
+                  "title": {"$ref": "#/components/schemas/Name"},
+                  "upsert": {
+                    "type": "array",
+                    "maxItems": 1000,
+                    "items": {"$ref": "#/components/schemas/CanvasElement"}
+                  },
+                  "delete": {
+                    "type": "array",
+                    "maxItems": 1000,
+                    "items": {"$ref": "#/components/schemas/CanvasElementID"}
+                  }
+                }
+              },
+              "example": {
+                "expected_revision": 1,
+                "upsert": [
+                  {"id": "s1", "kind": "sticky", "x": 20, "y": 40, "width": 200, "height": 120, "text": "Drift 9 mm per month", "color": "red", "parent": "g1"}
+                ],
+                "delete": ["a1"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new revision, or the original result of a replayed idempotent request.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/CanvasObject"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/artifacts": {
+      "get": {
+        "operationId": "listAllArtifacts",
+        "tags": ["artifacts"],
+        "summary": "List the artifacts of every project with who can open each one",
+        "description": "Owner only. One entry per artifact at its current revision, most recently changed first, with its project's name and its page. Not paginated. Unknown query parameters are `400`.",
+        "responses": {
+          "200": {
+            "description": "Every artifact.",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["artifacts"],
+              "additionalProperties": false,
+              "properties": {"artifacts": {"type": "array", "items": {
+                "type": "object",
+                "required": ["artifact", "project", "page"],
+                "additionalProperties": false,
+                "properties": {
+                  "artifact": {"$ref": "#/components/schemas/Artifact"},
+                  "project": {"type": "string"},
+                  "page": {"$ref": "#/components/schemas/ArtifactPage"}
+                }
+              }}}
+            }}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}/artifacts": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}],
+      "get": {
+        "operationId": "listArtifacts",
+        "tags": ["artifacts"],
+        "summary": "List a project's artifacts at their current revision",
+        "description": "One entry per artifact, its current revision, most recently changed first. Metadata only. Not paginated. Unknown query parameters are `400`.",
+        "responses": {
+          "200": {
+            "description": "The current revision of every artifact.",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["artifacts"],
+              "additionalProperties": false,
+              "properties": {"artifacts": {"type": "array", "items": {"$ref": "#/components/schemas/Artifact"}}}
+            }}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      },
+      "post": {
+        "operationId": "createArtifact",
+        "tags": ["artifacts"],
+        "summary": "Upload a new artifact as revision 1",
+        "description": "The owner, or a client that may write (`403` with `read` access). The body is the raw file, streamed to storage; it is not JSON. `Content-Type` is recorded as `declared_media_type` (default `application/octet-stream`) and never trusted to render the content. Access is checked before any byte is stored and again before the revision is recorded. An interrupted, oversize or rejected upload records nothing, so it can be retried with the same `Idempotency-Key`. Unknown or repeated query parameters and repeated `Content-Type` or `Idempotency-Key` headers are `400`.",
+        "parameters": [{"$ref": "#/components/parameters/Filename"}, {"$ref": "#/components/parameters/ArtifactIdempotencyKey"}],
+        "requestBody": {"$ref": "#/components/requestBodies/ArtifactContent"},
+        "responses": {
+          "201": {
+            "description": "The new artifact, or the original result of a replayed idempotent request.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Artifact"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/ArtifactTooLarge"},
+          "415": {"description": "A `Content-Encoding` other than `identity`. Code `unsupported_media_type`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}/attachments": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}],
+      "get": {
+        "operationId": "resolveAttachment",
+        "tags": ["artifacts"],
+        "summary": "Resolve a Markdown attachment reference to one artifact revision in this project",
+        "description": "Markdown in a project embeds artifacts as `![alt](attachments/<sha256>/<filename>)` or `![alt](attachments/<filename>)`. The pinned form names the bytes: it resolves to the newest revision in this project whose SHA-256 is exactly that lowercase hex digest, current or earlier, and the filename is only a label. Digests survive export and import, so pinned references keep working without rewriting the Markdown. The short form resolves to the current revision of the only artifact whose current filename is exactly that name, case-sensitive; several such artifacts are `409`. Nothing outside the project resolves, and any other form, including URLs and `..`, is `400`. Metadata only, visible to every principal with access to the project; the owner's web view reads the bytes from `/content`. Unknown or repeated query parameters are `400`.",
+        "parameters": [{
+          "name": "ref", "in": "query", "required": true,
+          "description": "The reference, percent-decoded, exactly as it follows `attachments/` in Markdown, including the prefix.",
+          "schema": {"type": "string", "minLength": 13, "maxLength": 1024},
+          "example": "attachments/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08/ridge.jpg"
+        }],
+        "responses": {
+          "200": {
+            "description": "The resolved revision.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Artifact"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}/artifacts/{artifact}": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}, {"$ref": "#/components/parameters/ArtifactID"}],
+      "get": {
+        "operationId": "getArtifact",
+        "tags": ["artifacts"],
+        "summary": "Get the metadata of one artifact revision",
+        "description": "Metadata only; the application origin never serves raw artifact bytes. Unknown or repeated query parameters are `400`.",
+        "parameters": [{"$ref": "#/components/parameters/Revision"}],
+        "responses": {
+          "200": {
+            "description": "The requested revision, or the current one.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Artifact"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      },
+      "delete": {
+        "operationId": "deleteArtifact",
+        "tags": ["artifacts"],
+        "summary": "Move an artifact to the trash",
+        "description": "For the owner or a client with `full` access (`403` otherwise). It disappears with every revision and its page and links stop working, until it is restored or, after 30 days, deleted for good. Unknown query parameters are `400`.",
+        "responses": {
+          "204": {"description": "In the trash."},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}/artifacts/{artifact}/revisions": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}, {"$ref": "#/components/parameters/ArtifactID"}],
+      "get": {
+        "operationId": "listArtifactRevisions",
+        "tags": ["artifacts"],
+        "summary": "List every revision of one artifact, oldest first",
+        "description": "Metadata and author of each revision. Unknown query parameters are `400`.",
+        "responses": {
+          "200": {
+            "description": "Every revision of the artifact.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ArtifactRevisions"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      },
+      "post": {
+        "operationId": "updateArtifact",
+        "tags": ["artifacts"],
+        "summary": "Upload a new revision of an artifact",
+        "description": "Same rules as `createArtifact`. `expected_revision` must be the current revision, otherwise `409` with `error.current_revision`. The filename and declared media type may change between revisions.",
+        "parameters": [
+          {"$ref": "#/components/parameters/Filename"},
+          {"name": "expected_revision", "in": "query", "required": true, "description": "The revision the writer last saw.", "schema": {"$ref": "#/components/schemas/ExpectedRevision"}},
+          {"$ref": "#/components/parameters/ArtifactIdempotencyKey"}
+        ],
+        "requestBody": {"$ref": "#/components/requestBodies/ArtifactContent"},
+        "responses": {
+          "201": {
+            "description": "The new revision, or the original result of a replayed idempotent request.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Artifact"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/ArtifactTooLarge"},
+          "415": {"description": "A `Content-Encoding` other than `identity`. Code `unsupported_media_type`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}/artifacts/{artifact}/content": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}, {"$ref": "#/components/parameters/ArtifactID"}],
+      "get": {
+        "operationId": "getArtifactContent",
+        "tags": ["artifacts"],
+        "summary": "Read one artifact revision's bytes as base64 JSON for an in-app preview",
+        "description": "Owner only, for the web view's previews and Canvas images. The bytes arrive base64-encoded inside JSON, never as a raw response the browser could render or execute on the application origin. `kind` and `media_type` are derived from the bytes, never from `declared_media_type`: `image` for PNG, JPEG, GIF or WebP; `audio` for MP3 (with or without an ID3 tag), WAV or Ogg; `video` for MP4 or WebM; `pdf` for content starting with `%PDF-`; `text` for valid UTF-8 without NUL bytes, which includes Markdown, HTML and SVG, to be shown as source. Revisions above 4 MiB are `413` and other content is `415`; use a download grant for those. Unknown or repeated query parameters are `400`.",
+        "parameters": [{"$ref": "#/components/parameters/Revision"}],
+        "responses": {
+          "200": {
+            "description": "The revision's metadata and bytes.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ArtifactPreview"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"description": "The revision is larger than 4 MiB. Code `too_large`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "415": {"description": "The content is not text, PDF or an allowed image, audio or video format. Code `unsupported_media_type`.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}/artifacts/{artifact}/page": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}, {"$ref": "#/components/parameters/ArtifactID"}],
+      "get": {
+        "operationId": "getArtifactPage",
+        "tags": ["artifacts"],
+        "summary": "Get an artifact's page on the artifact origin",
+        "description": "Owner or writing client. The page is the artifact's lasting address and always shows its current revision. It is private until changed.",
+        "responses": {
+          "200": {
+            "description": "The page.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ArtifactPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      },
+      "put": {
+        "operationId": "setArtifactPage",
+        "tags": ["artifacts"],
+        "summary": "Choose who can open an artifact's page, its title and its description",
+        "description": "Owner or writing client. Replaces all three. `private` opens for the owner signed in on the artifact origin, and `unlisted` for anyone with the address, which nothing lists. `public`, from earlier versions, is stored as `unlisted`. Applies to the next request.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {
+          "type": "object",
+          "required": ["visibility"],
+          "additionalProperties": false,
+          "properties": {
+            "visibility": {"$ref": "#/components/schemas/PageVisibility"},
+            "title": {"type": "string", "maxLength": 200, "description": "Empty shows the filename."},
+            "description": {"type": "string", "maxLength": 500, "description": "One line."}
+          }
+        }}}},
+        "responses": {
+          "200": {
+            "description": "The page.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ArtifactPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/api/v1/projects/{project}/artifacts/{artifact}/grants": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}, {"$ref": "#/components/parameters/ArtifactID"}],
+      "post": {
+        "operationId": "issueArtifactGrant",
+        "tags": ["artifacts"],
+        "summary": "Issue a short-lived link to download or preview an artifact revision",
+        "description": "Returns a link on the separate artifact origin (`CELLAR_ARTIFACT_PUBLIC_URL`), pinned to one exact revision and valid for 5 minutes. Access is checked now and again on every use of the link, so revoking the client ends it. The link is a bearer capability: anyone holding it can fetch the revision until it expires, so do not log or share it. Grants live in memory and a restart invalidates them. A `download` link serves the bytes as an attachment; a `preview` link renders valid UTF-8 text of at most 1 MiB, escaped in a sandboxed page, and a fixed notice otherwise. `404` when artifact delivery is not enabled. No query parameters are accepted.",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GrantRequest"}}}
+        },
+        "responses": {
+          "201": {
+            "description": "The issued link.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Grant"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/Internal"},
+          "503": {
+            "description": "Too many unexpired links are outstanding. Code `unavailable`; retry after the `Retry-After` seconds.",
+            "headers": {"Retry-After": {"description": "Seconds to wait before retrying.", "schema": {"type": "integer", "minimum": 1}}},
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/global/entries": {
+      "get": {
+        "operationId": "listGlobal",
+        "tags": [
+          "global"
+        ],
+        "summary": "List global memory entries at their current revision",
+        "description": "The owner, or a client with `full` or `read` access; one with `projects` gets `403`. Clients without `full` access never see removed entries and `include_removed` has no effect for them.",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only entries of this kind.",
+            "schema": {
+              "$ref": "#/components/schemas/GlobalKind"
+            }
+          },
+          {
+            "name": "include_removed",
+            "in": "query",
+            "description": "`true` also lists removed entries, for the owner or a client with `full` access. Any other value is false.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "excerpt",
+            "in": "query",
+            "description": "`true` adds a short plain-text `excerpt` to the entries that have text. Any other value is false.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One summary per entry, ordered by ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "entries"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/GlobalChange"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createGlobal",
+        "tags": [
+          "global"
+        ],
+        "summary": "Create a global memory entry",
+        "description": "The owner, or a client with `full` access; other clients get `403`. Works with no projects. The entry belongs to no project and never appears in project listings, history, search, context, embeddings or bundles.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGlobal"
+              },
+              "example": {
+                "kind": "context",
+                "title": "Answer in Spanish",
+                "body": "Unless another language is requested."
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new revision, or the original result of a replayed idempotent request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/v1/global/entries/{entry}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/GlobalEntryID"
+        }
+      ],
+      "get": {
+        "operationId": "getGlobal",
+        "tags": [
+          "global"
+        ],
+        "summary": "Read a global memory entry at its current or a given revision",
+        "description": "The owner, or a client with global read access. A removed entry is `404` at every revision for clients without `full` access.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Revision"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The requested revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/v1/global/entries/{entry}/revisions": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/GlobalEntryID"
+        }
+      ],
+      "get": {
+        "operationId": "listGlobalRevisions",
+        "tags": [
+          "global"
+        ],
+        "summary": "List every revision of a global memory entry",
+        "description": "For the owner or a client with `full` access (`403` otherwise). Oldest first.",
+        "responses": {
+          "200": {
+            "description": "Every revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "revisions"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "revisions": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "$ref": "#/components/schemas/GlobalChange"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      },
+      "post": {
+        "operationId": "updateGlobal",
+        "tags": [
+          "global"
+        ],
+        "summary": "Add a revision to a global memory entry",
+        "description": "The owner, or a client with `full` access; other clients get `403`. `expected_revision` must be the current revision, otherwise `409` with `current_revision`. The kind cannot change. A removed entry must be restored first (`409`).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateGlobal"
+              },
+              "example": {
+                "expected_revision": 1,
+                "title": "Answer in Spanish",
+                "body": "Always, unless another language is requested."
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new revision, or the original result of a replayed idempotent request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/v1/global/entries/{entry}/remove": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/GlobalEntryID"
+        }
+      ],
+      "post": {
+        "operationId": "removeGlobal",
+        "tags": [
+          "global"
+        ],
+        "summary": "Soft-remove a global memory entry",
+        "description": "For the owner or a client with `full` access (`403` otherwise). Adds a `remove` revision that keeps the content. Clients without `full` access stop seeing the entry; history keeps every revision and `restore` brings it back. Removing a removed entry is `409`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "expected_revision"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "expected_revision": {
+                    "$ref": "#/components/schemas/ExpectedRevision"
+                  }
+                }
+              },
+              "example": {
+                "expected_revision": 2
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new revision, or the original result of a replayed idempotent request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/v1/global/entries/{entry}/restore": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/GlobalEntryID"
+        }
+      ],
+      "post": {
+        "operationId": "restoreGlobal",
+        "tags": [
+          "global"
+        ],
+        "summary": "Restore a removed global memory entry",
+        "description": "For the owner or a client with `full` access (`403` otherwise). Adds a `restore` revision with the removed content. Restoring an entry that is not removed is `409`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "expected_revision"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "expected_revision": {
+                    "$ref": "#/components/schemas/ExpectedRevision"
+                  }
+                }
+              },
+              "example": {
+                "expected_revision": 3
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new revision, or the original result of a replayed idempotent request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "An owner token from `cellar bootstrap` or a client token from `POST /api/v1/clients`. Tokens start with `cellar_`."
+      },
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-cellar_session",
+        "description": "Owner session from the optional password or OIDC sign-in: opaque, HttpOnly, SameSite=Strict, host-only. Named `cellar_session` without Secure when the public URL is plain-http loopback. Used only when no `Authorization` header is sent. Requests other than GET and HEAD must come from the public origin."
+      }
+    },
+    "parameters": {
+      "GlobalEntryID": {
+        "name": "entry",
+        "in": "path",
+        "required": true,
+        "description": "Global memory entry ID.",
+        "schema": {
+          "$ref": "#/components/schemas/ID"
+        }
+      },
+      "ArtifactID": {
+        "name": "artifact", "in": "path", "required": true,
+        "description": "Artifact ID.",
+        "schema": {"$ref": "#/components/schemas/ID"}
+      },
+      "Filename": {
+        "name": "filename", "in": "query", "required": true,
+        "description": "Name to show and suggest for download: one path component of 1-255 bytes of printable UTF-8, without `/`, `\\`, control or bidi formatting characters, surrounding spaces, `.` or `..`.",
+        "schema": {"type": "string", "minLength": 1, "maxLength": 255},
+        "example": "tides.csv"
+      },
+      "ArtifactIdempotencyKey": {
+        "name": "Idempotency-Key", "in": "header",
+        "description": "Optional key owned by the caller. Retrying with the same key, target, metadata and bytes returns the original result without a new revision, also after a restart. Reusing a key for a different request is `409`. A failed upload does not consume the key.",
+        "schema": {"type": "string", "maxLength": 200, "pattern": "^[!-~]+$"}
+      },
+      "ProjectRef": {
+        "name": "project", "in": "path", "required": true,
+        "description": "Project ID or slug. A reference that is one project's ID and another's slug (possible only in databases created before slugs excluded UUID shapes) is `409` for the owner and `404` for clients.",
+        "schema": {"type": "string"},
+        "example": "harbor-survey"
+      },
+      "ObjectID": {
+        "name": "object", "in": "path", "required": true,
+        "description": "Object ID.",
+        "schema": {"$ref": "#/components/schemas/ID"}
+      },
+      "ClientIDPath": {
+        "name": "id", "in": "path", "required": true,
+        "description": "Client ID.",
+        "schema": {"type": "string"}
+      },
+      "Revision": {
+        "name": "revision", "in": "query",
+        "description": "Revision number. Absent means the current revision. `0` is rejected with `400`.",
+        "schema": {"type": "integer", "minimum": 1}
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key", "in": "header",
+        "description": "Optional key owned by the caller. Retrying the same request with the same key returns the original result without a new revision, also after a restart. Reusing a key for a different request is `409`.",
+        "schema": {"type": "string", "maxLength": 200, "pattern": "^[!-~]+$"}
+      }
+    },
+    "requestBodies": {
+      "ArtifactContent": {
+        "required": true,
+        "description": "The raw file bytes, with or without `Content-Length`. `Content-Type` is recorded, normalized, as `declared_media_type`; it must have the form `type/subtype` and at most 255 bytes, and absent means `application/octet-stream`. At most the server's per-revision limit (`CELLAR_ARTIFACT_MAX_BYTES`, 64 MiB by default); an empty body is a valid, empty file. The upload must complete within 10 minutes.",
+        "content": {"*/*": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}}
+      },
+      "SemanticProfile": {
+        "required": true,
+        "description": "The name of a stored profile. Endpoints, keys and sample text are not accepted here.",
+        "content": {"application/json": {
+          "schema": {"type": "object", "required": ["profile"], "additionalProperties": false, "properties": {"profile": {"type": "string", "minLength": 1}}},
+          "example": {"profile": "gemini"}
+        }}
+      }
+    },
+    "responses": {
+      "ArtifactTooLarge": {
+        "description": "The body exceeds the per-revision artifact limit, whether declared by `Content-Length` or found while streaming. Code `too_large`; nothing is recorded.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "BadRequest": {
+        "description": "Malformed JSON (`invalid_json`) or an invalid value (`invalid`).",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "Unauthenticated": {
+        "description": "Missing, unknown or revoked bearer token, or no `Authorization` header and no live session cookie. Code `unauthenticated`.",
+        "headers": {"WWW-Authenticate": {"description": "`Bearer realm=\"cellar\"`, with `error=\"invalid_token\"` when a token was sent.", "schema": {"type": "string"}}},
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "Forbidden": {
+        "description": "Owner-only operation, a client creating a note, a client writing or reading global memory beyond its access, or a cookie-authenticated change that does not come from the public origin. Code `forbidden`.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "NotFound": {
+        "description": "Missing resource, or a note the caller cannot access. Code `not_found`.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "Conflict": {
+        "description": "Code `conflict`: duplicate slug, ambiguous project reference, access for a revoked client, stale `expected_revision` or update of a removed object (both with `current_revision`), or an idempotency key reused for a different request.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "TooLarge": {
+        "description": "Request body over 1 MiB. Code `too_large`.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "UnsupportedMediaType": {
+        "description": "Request body without `Content-Type: application/json`. Code `unsupported_media_type`.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "Internal": {
+        "description": "Unexpected server error. Code `internal`; details are only logged.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "ShuttingDown": {
+        "description": "The server is shutting down and canceled the change. Code `unavailable`.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "Timeout": {
+        "description": "The change did not finish within 45 seconds and was canceled. Code `timeout`.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "SemanticStatus": {
+        "description": "The project's semantic state after the operation.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SemanticStatus"}}}
+      }
+    },
+    "schemas": {
+      "GlobalKind": {
+        "type": "string",
+        "enum": [
+          "context",
+          "decision",
+          "finding",
+          "skill"
+        ],
+        "description": "`context` holds standing instructions and background. A `skill` holds the instructions for one kind of task: its title is its name and `description` says when to use it."
+      },
+      "CreateGlobal": {
+        "type": "object",
+        "required": [
+          "kind",
+          "title"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/GlobalKind"
+          },
+          "title": {
+            "$ref": "#/components/schemas/Name"
+          },
+          "description": {"type": "string", "maxLength": 1000, "description": "When to use a skill. Required for a skill and refused for other kinds."},
+          "body": {
+            "type": "string",
+            "maxLength": 262144,
+            "description": "Markdown, at most 256 KiB of UTF-8."
+          }
+        }
+      },
+      "UpdateGlobal": {
+        "type": "object",
+        "required": [
+          "expected_revision",
+          "title"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "$ref": "#/components/schemas/ExpectedRevision"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/GlobalKind",
+            "description": "Optional; must equal the entry's kind."
+          },
+          "title": {
+            "$ref": "#/components/schemas/Name"
+          },
+          "description": {"type": "string", "maxLength": 1000, "description": "When to use a skill. Required for a skill, replacing the previous one, and refused for other kinds."},
+          "body": {
+            "type": "string",
+            "maxLength": 262144,
+            "description": "Markdown, at most 256 KiB of UTF-8. Replaces the previous body."
+          }
+        }
+      },
+      "GlobalEntry": {
+        "type": "object",
+        "description": "One revision of a global memory entry. `author` and `created_at` belong to this revision.",
+        "required": [
+          "id",
+          "kind",
+          "revision",
+          "current_revision",
+          "removed",
+          "title",
+          "body",
+          "author",
+          "created_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/GlobalKind"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "current_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "removed": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {"type": "string", "description": "When to use a skill. Absent for other kinds."},
+          "body": {
+            "type": "string"
+          },
+          "author": {
+            "$ref": "#/components/schemas/Author"
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Time"
+          }
+        }
+      },
+      "GlobalChange": {
+        "type": "object",
+        "description": "Summary of one global memory revision, without the body.",
+        "required": [
+          "entry_id",
+          "kind",
+          "revision",
+          "action",
+          "removed",
+          "title",
+          "author",
+          "created_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "excerpt": {
+            "type": "string",
+            "description": "Only when `excerpt=true` asked for it."
+          },
+          "description": {"type": "string", "description": "When to use a skill. Absent for other kinds."},
+          "entry_id": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/GlobalKind"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "update",
+              "remove",
+              "restore"
+            ]
+          },
+          "removed": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          },
+          "author": {
+            "$ref": "#/components/schemas/Author"
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Time"
+          }
+        }
+      },
+      "Overview": {
+        "type": "object",
+        "required": ["limit", "truncated", "edges_truncated", "nodes", "edges"],
+        "additionalProperties": false,
+        "properties": {
+          "project_id": {"$ref": "#/components/schemas/ID", "description": "The focused project, when `project` was given."},
+          "limit": {"type": "integer", "minimum": 1, "maximum": 500},
+          "truncated": {"type": "boolean", "description": "More nodes existed than `limit`."},
+          "edges_truncated": {"type": "boolean", "description": "More than 2,000 edges existed among the nodes."},
+          "nodes": {"type": "array", "maxItems": 500, "items": {"$ref": "#/components/schemas/OverviewNode"}},
+          "edges": {"type": "array", "maxItems": 2000, "items": {"$ref": "#/components/schemas/OverviewEdge"}}
+        }
+      },
+      "OverviewNode": {
+        "type": "object",
+        "description": "Metadata of a current revision. `type` is the object type or global kind and is absent for artifacts; `format` is present for objects and `media_type` for artifacts, whose `title` is the filename.",
+        "required": ["kind", "id", "title", "revision", "updated_at"],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {"type": "string", "enum": ["object", "artifact", "global"]},
+          "id": {"$ref": "#/components/schemas/ID"},
+          "project_id": {"$ref": "#/components/schemas/ID", "description": "Absent for global memory."},
+          "type": {"type": "string", "enum": ["document", "note", "finding", "decision", "handoff", "skill", "context"]},
+          "format": {"$ref": "#/components/schemas/Format"},
+          "media_type": {"type": "string"},
+          "title": {"type": "string"},
+          "revision": {"type": "integer", "minimum": 1, "description": "The current revision."},
+          "updated_at": {"$ref": "#/components/schemas/Time"}
+        }
+      },
+      "OverviewEdge": {
+        "type": "object",
+        "description": "A stored link between two returned nodes.",
+        "required": ["from", "to", "kind", "revision", "outdated"],
+        "additionalProperties": false,
+        "properties": {
+          "from": {"$ref": "#/components/schemas/ID", "description": "The citing object."},
+          "to": {"$ref": "#/components/schemas/ID", "description": "The cited object, or the artifact for `image`."},
+          "kind": {"type": "string", "enum": ["reference", "image"]},
+          "revision": {"type": "integer", "minimum": 1, "description": "The pinned revision of `to`."},
+          "section": {"type": "string", "description": "The cited heading, if any."},
+          "outdated": {"type": "boolean", "description": "`to` has a newer revision than the pinned one."}
+        }
+      },
+      "ID": {"type": "string", "format": "uuid", "description": "UUIDv7."},
+      "Time": {"type": "string", "format": "date-time"},
+      "Name": {"type": "string", "minLength": 1, "maxLength": 200, "description": "1-200 characters without control characters, trimmed."},
+      "Slug": {"type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$", "description": "1-64 lowercase letters, digits or inner hyphens. Must not have the shape of a UUID."},
+      "Kind": {"type": "string", "enum": ["owner", "client"]},
+      "ObjectType": {"type": "string", "enum": ["document", "note", "finding", "decision", "handoff", "skill"], "description": "Notes are private to the owner. A skill holds the instructions for one kind of task and its title is its name."},
+      "ExpectedRevision": {"type": "integer", "minimum": 1, "description": "The revision the writer last saw. Required."},
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["code", "message"],
+            "additionalProperties": false,
+            "properties": {
+              "code": {"type": "string", "enum": ["invalid_json", "invalid", "unauthenticated", "forbidden", "not_found", "conflict", "too_large", "unsupported_media_type", "internal", "unavailable", "test_failed", "timeout", "rate_limited"]},
+              "message": {"type": "string"},
+              "current_revision": {"type": "integer", "minimum": 1, "description": "Present on a stale `expected_revision` or an update of a removed object."}
+            }
+          }
+        },
+        "examples": [{"error": {"code": "conflict", "message": "conflict: expected revision 1 but the object is at revision 2 by Survey laptop", "current_revision": 2}}]
+      },
+      "AuthStatus": {
+        "type": "object",
+        "required": ["password_enabled", "oidc_enabled", "mcp_oauth_enabled"],
+        "additionalProperties": false,
+        "properties": {
+          "password_enabled": {"type": "boolean"},
+          "mcp_oauth_enabled": {"type": "boolean", "description": "MCP clients can connect by signing in. True when `CELLAR_PUBLIC_URL` is set."},
+          "oidc_enabled": {"type": "boolean"},
+          "login_url": {"const": "/auth/oidc/login", "description": "Present when OIDC is enabled. Navigate the whole page to it; never fetch it."},
+          "session": {
+            "type": "object",
+            "required": ["expires_at"],
+            "additionalProperties": false,
+            "properties": {"expires_at": {"type": "string", "format": "date-time", "description": "Absolute end of the session. It is never extended."}}
+          }
+        },
+        "examples": [{"password_enabled": false, "oidc_enabled": true, "mcp_oauth_enabled": true, "login_url": "/auth/oidc/login", "session": {"expires_at": "2026-12-19T18:00:00Z"}}, {"password_enabled": false, "oidc_enabled": false, "mcp_oauth_enabled": false}]
+      },
+      "Health": {
+        "type": "object",
+        "required": ["status"],
+        "additionalProperties": false,
+        "properties": {"status": {"const": "ok"}}
+      },
+      "Principal": {
+        "type": "object",
+        "required": ["id", "kind", "name", "created_at"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "kind": {"$ref": "#/components/schemas/Kind"},
+          "name": {"type": "string"},
+          "access": {"$ref": "#/components/schemas/ClientAccess", "description": "Present for clients."},
+          "created_at": {"$ref": "#/components/schemas/Time"},
+          "revoked_at": {"$ref": "#/components/schemas/Time", "description": "Present once a client is revoked."}
+        }
+      },
+      "Me": {
+        "type": "object",
+        "required": ["id", "kind", "name", "created_at"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "kind": {"$ref": "#/components/schemas/Kind"},
+          "name": {"type": "string"},
+          "access": {"$ref": "#/components/schemas/ClientAccess", "description": "Present for clients."},
+          "created_at": {"$ref": "#/components/schemas/Time"},
+          "revoked_at": {"$ref": "#/components/schemas/Time", "description": "Present once a client is revoked."},
+          "preferences": {"$ref": "#/components/schemas/Preferences", "description": "The owner's display choices. Absent for clients and until the first choice."}
+        }
+      },
+      "Preferences": {
+        "type": "object",
+        "required": ["theme", "map"],
+        "additionalProperties": false,
+        "properties": {
+          "theme": {"type": "string", "enum": ["system", "light", "dark"]},
+          "map": {"type": "boolean", "description": "Home shows the map."}
+        }
+      },
+      "Project": {
+        "type": "object",
+        "required": ["id", "slug", "name", "created_at"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "slug": {"type": "string"},
+          "name": {"type": "string"},
+          "created_at": {"$ref": "#/components/schemas/Time"}
+        }
+      },
+      "ClientAccess": {
+        "type": "string",
+        "enum": ["full", "projects", "read"],
+        "description": "`full`: read and write every project and global memory. `projects`: read and write every project, without global memory. `read`: read every project and global memory, write nothing. Private notes are never included."
+      },
+      "TrashItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "project_id",
+          "project",
+          "slug",
+          "deleted_at",
+          "deleted_by",
+          "expires_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "project",
+              "artifact",
+              "object",
+              "global"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "description": "The type of an object or the kind of a global entry. Absent otherwise."
+          },
+          "format": {
+            "$ref": "#/components/schemas/Format",
+            "description": "Of an object."
+          },
+          "title": {
+            "type": "string",
+            "description": "The project's name, the artifact's filename or the entry's title."
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Empty for a global entry, like `project` and `slug`."
+          },
+          "project": {
+            "type": "string",
+            "description": "The project's name."
+          },
+          "slug": {
+            "type": "string",
+            "description": "The project's slug."
+          },
+          "deleted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deleted_by": {
+            "$ref": "#/components/schemas/Author"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it is deleted for good, 30 days after its deletion."
+          }
+        }
+      },
+      "LogEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "action",
+          "project_id",
+          "title",
+          "created_at",
+          "revertible"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "rename",
+              "page",
+              "delete",
+              "restore",
+              "purge"
+            ]
+          },
+          "project_id": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "artifact_id": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "The project's name or the filename at the time."
+          },
+          "before": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The values a `rename` (`slug`, `name`) or `page` change (`visibility`, `title`, `description`) replaced."
+          },
+          "after": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The values it set."
+          },
+          "author": {
+            "$ref": "#/components/schemas/Author"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revertible": {
+            "type": "boolean",
+            "description": "Whether reverting would work now."
+          }
+        }
+      },
+      "Author": {
+        "type": "object",
+        "required": ["id", "name", "kind"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "name": {"type": "string"},
+          "kind": {"$ref": "#/components/schemas/Kind"}
+        }
+      },
+      "Fields": {
+        "type": "object",
+        "description": "Type-specific fields. Handoffs accept `next_action` (required for a handoff) and `progress`, each at most 4,000 characters. Skills accept only `description` (required for a skill). Documents and notes accept only `canvas`: the JSON of a `Canvas` as a string, at most 256 KiB. A canvas's body and references are derived from it and ignored on input, and an object never changes between Markdown and canvas.",
+        "additionalProperties": false,
+        "properties": {
+          "progress": {"type": "string", "maxLength": 4000},
+          "next_action": {"type": "string", "maxLength": 4000},
+          "description": {"type": "string", "maxLength": 1000, "description": "When to use a skill."},
+          "canvas": {"type": "string", "maxLength": 262144, "description": "JSON of a `Canvas`, stored in canonical form."}
+        }
+      },
+      "ReferenceInput": {
+        "type": "object",
+        "description": "Pins one revision of another object in the same project, optionally one section. The target revision and section must exist and the revision must not be a removal. Only notes may cite notes.",
+        "required": ["object_id"],
+        "additionalProperties": false,
+        "properties": {
+          "object_id": {"type": "string", "minLength": 1},
+          "revision": {"type": "integer", "minimum": 0, "description": "0 or absent pins the target's current revision."},
+          "section": {"type": "string", "description": "Exact heading text, at most 200 UTF-8 bytes."}
+        }
+      },
+      "Reference": {
+        "type": "object",
+        "required": ["object_id", "type", "title", "cited_revision", "current_revision", "outdated", "removed"],
+        "additionalProperties": false,
+        "properties": {
+          "object_id": {"$ref": "#/components/schemas/ID"},
+          "type": {"$ref": "#/components/schemas/ObjectType"},
+          "title": {"type": "string", "description": "The target's title at the cited revision."},
+          "section": {"type": "string"},
+          "cited_revision": {"type": "integer", "minimum": 1},
+          "current_revision": {"type": "integer", "minimum": 1},
+          "outdated": {"type": "boolean", "description": "The cited revision is older than the current one."},
+          "removed": {"type": "boolean", "description": "The target is currently in the trash or deleted for good."},
+          "purged": {"type": "boolean", "description": "The target was deleted for good: only its title remains and it cannot be read. Absent otherwise."}
+        }
+      },
+      "CreateObject": {
+        "type": "object",
+        "required": ["type", "title"],
+        "additionalProperties": false,
+        "properties": {
+          "type": {"$ref": "#/components/schemas/ObjectType"},
+          "title": {"$ref": "#/components/schemas/Name", "description": "A handoff's title is its objective."},
+          "body": {"type": "string", "description": "Markdown, at most 256 KiB."},
+          "fields": {"$ref": "#/components/schemas/Fields"},
+          "references": {"type": "array", "maxItems": 50, "items": {"$ref": "#/components/schemas/ReferenceInput"}}
+        }
+      },
+      "UpdateObject": {
+        "type": "object",
+        "required": ["expected_revision", "title"],
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {"$ref": "#/components/schemas/ExpectedRevision"},
+          "type": {"$ref": "#/components/schemas/ObjectType", "description": "May be omitted. Must match the object's type."},
+          "title": {"$ref": "#/components/schemas/Name"},
+          "body": {"type": "string", "description": "Markdown, at most 256 KiB."},
+          "fields": {"$ref": "#/components/schemas/Fields"},
+          "references": {"type": "array", "maxItems": 50, "items": {"$ref": "#/components/schemas/ReferenceInput"}}
+        }
+      },
+      "Object": {
+        "type": "object",
+        "description": "One revision of an object. `author` and `created_at` belong to that revision.",
+        "required": ["id", "project_id", "type", "revision", "current_revision", "removed", "format", "title", "body", "fields", "references", "author", "created_at"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "project_id": {"$ref": "#/components/schemas/ID"},
+          "type": {"$ref": "#/components/schemas/ObjectType"},
+          "revision": {"type": "integer", "minimum": 1},
+          "current_revision": {"type": "integer", "minimum": 1},
+          "removed": {"type": "boolean", "description": "This revision is a removal."},
+          "format": {"$ref": "#/components/schemas/Format"},
+          "title": {"type": "string"},
+          "body": {"type": "string"},
+          "fields": {"type": "object", "additionalProperties": {"type": "string"}},
+          "references": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}, "description": "Private notes are left out for clients."},
+          "cited_by": {"type": "integer", "minimum": 1, "description": "How many other entries cite this one in their current revision, not counting private notes for clients. Absent when none does."},
+          "author": {"$ref": "#/components/schemas/Author"},
+          "created_at": {"$ref": "#/components/schemas/Time"}
+        }
+      },
+      "Artifact": {
+        "type": "object",
+        "description": "Metadata of one immutable artifact revision. `filename`, `declared_media_type`, `author` and `created_at` belong to that revision.",
+        "required": ["id", "project_id", "revision", "current_revision", "filename", "declared_media_type", "digest", "size", "author", "created_at"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "project_id": {"$ref": "#/components/schemas/ID"},
+          "revision": {"type": "integer", "minimum": 1},
+          "current_revision": {"type": "integer", "minimum": 1},
+          "filename": {"type": "string", "minLength": 1, "maxLength": 255},
+          "declared_media_type": {"type": "string", "description": "The uploader's normalized, unverified claim."},
+          "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the bytes, lowercase hex. Identifies content; never grants access."},
+          "size": {"type": "integer", "minimum": 0},
+          "author": {"$ref": "#/components/schemas/Author"},
+          "created_at": {"$ref": "#/components/schemas/Time"}
+        },
+        "examples": [{
+          "id": "0196f0c2-7a10-7000-8000-000000000001", "project_id": "0196f0c2-7a10-7000-8000-000000000002",
+          "revision": 1, "current_revision": 1, "filename": "tides.csv", "declared_media_type": "text/csv",
+          "digest": "5d41402abc4b2a76b9719d911017c592ae0b2bbc1e2c4b2f4e6f1b3a0c9d8e7f", "size": 12,
+          "author": {"id": "0196f0c2-7a10-7000-8000-000000000003", "name": "Survey laptop", "kind": "client"},
+          "created_at": "2026-12-19T10:00:00Z"
+        }]
+      },
+      "GrantMode": {"type": "string", "enum": ["download", "preview"], "description": "`download` serves the bytes as an attachment; `preview` renders bounded text in a sandboxed page."},
+      "PageVisibility": {"type": "string", "enum": ["private", "unlisted"]},
+      "ArtifactPage": {
+        "type": "object",
+        "required": ["visibility", "title", "description"],
+        "additionalProperties": false,
+        "properties": {
+          "visibility": {"$ref": "#/components/schemas/PageVisibility"},
+          "title": {"type": "string"},
+          "description": {"type": "string"},
+          "url": {"type": "string", "format": "uri", "description": "The page's address. Absent when the server has no artifact origin."}
+        }
+      },
+      "GrantRequest": {
+        "type": "object",
+        "required": ["mode"],
+        "additionalProperties": false,
+        "properties": {
+          "mode": {"$ref": "#/components/schemas/GrantMode"},
+          "revision": {"type": "integer", "minimum": 1, "description": "Exact revision to link. Omitted means the current revision at issue time; `0` is rejected with `400`."}
+        },
+        "examples": [{"mode": "download"}, {"mode": "preview", "revision": 1}]
+      },
+      "Grant": {
+        "type": "object",
+        "description": "A link on the artifact origin. `url` is a bearer capability for one revision until `expires_at`.",
+        "required": ["url", "mode", "revision", "expires_at"],
+        "additionalProperties": false,
+        "properties": {
+          "url": {"type": "string", "format": "uri", "description": "`<artifact origin>/g/<opaque token>`. It reveals neither the artifact ID nor its digest."},
+          "mode": {"$ref": "#/components/schemas/GrantMode"},
+          "revision": {"type": "integer", "minimum": 1},
+          "expires_at": {"$ref": "#/components/schemas/Time"}
+        },
+        "examples": [{"url": "https://artifacts.example.org/g/2vYkq3m0d8Jr6cT1wX9bLzP4hN7sEaUf5gQiKoR0yMc", "mode": "download", "revision": 2, "expires_at": "2026-12-19T10:05:00Z"}]
+      },
+      "ArtifactRevisions": {
+        "type": "object",
+        "required": ["revisions"],
+        "additionalProperties": false,
+        "properties": {"revisions": {"type": "array", "items": {"$ref": "#/components/schemas/Artifact"}}}
+      },
+      "ArtifactPreview": {
+        "type": "object",
+        "description": "One artifact revision with its bytes, for the owner's in-app preview.",
+        "required": ["artifact", "kind", "media_type", "data"],
+        "additionalProperties": false,
+        "properties": {
+          "artifact": {"$ref": "#/components/schemas/Artifact"},
+          "kind": {"type": "string", "enum": ["text", "image", "audio", "video", "pdf"], "description": "Detected from the bytes."},
+          "media_type": {"type": "string", "enum": ["text/plain; charset=utf-8", "image/png", "image/jpeg", "image/gif", "image/webp", "audio/mpeg", "audio/wave", "audio/ogg", "video/mp4", "video/webm", "application/pdf"], "description": "Detected from the bytes; use it, not `declared_media_type`, to build a blob or data URL."},
+          "data": {"type": "string", "contentEncoding": "base64", "maxLength": 5592408, "description": "The exact bytes of the revision, standard base64 with padding, at most 4 MiB decoded."}
+        },
+        "examples": [{
+          "artifact": {
+            "id": "0196f0c2-7a10-7000-8000-000000000001",
+            "project_id": "0196f0c2-7a10-7000-8000-000000000002",
+            "revision": 1,
+            "current_revision": 1,
+            "filename": "tides.csv",
+            "declared_media_type": "text/csv",
+            "digest": "5d41402abc4b2a76b9719d911017c592ae0b2bbc1e2c4b2f4e6f1b3a0c9d8e7f",
+            "size": 12,
+            "author": {"id": "0196f0c2-7a10-7000-8000-000000000003", "name": "Survey laptop", "kind": "client"},
+            "created_at": "2026-12-19T10:00:00Z"
+          },
+          "kind": "text",
+          "media_type": "text/plain; charset=utf-8",
+          "data": "ZGF5LG1tCjEsNAo="
+        }]
+      },
+      "Format": {"type": "string", "enum": ["markdown", "canvas"], "description": "`canvas` when `fields.canvas` holds the content; see `CanvasObject`."},
+      "CanvasElementID": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+      "CanvasElement": {
+        "type": "object",
+        "description": "One canvas element. Every kind but `arrow` needs `width` and `height` (positive, at most 100,000) and may set `x` and `y` (within ±1,000,000, default 0). `text` is the content of text, sticky and shape elements and the label or alt text of the others, at most 4,000 characters. `parent` names a group (groups do not nest). An arrow connects `from` and `to`, two different elements that are not arrows. An image shows `revision` of artifact `artifact_id` from the same project. A card cites `revision` of object `object_id` from the same project, optionally one `section`; only notes may cite notes. On input, `revision` 0 or absent pins the current revision. Attributes that do not apply to the kind are rejected. Elements are drawn in array order.",
+        "required": ["id", "kind"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "#/components/schemas/CanvasElementID"},
+          "kind": {"type": "string", "enum": ["text", "sticky", "shape", "group", "image", "card", "arrow"]},
+          "x": {"type": "number", "minimum": -1000000.0, "maximum": 1000000.0},
+          "y": {"type": "number", "minimum": -1000000.0, "maximum": 1000000.0},
+          "width": {"type": "number", "exclusiveMinimum": 0, "maximum": 100000.0},
+          "height": {"type": "number", "exclusiveMinimum": 0, "maximum": 100000.0},
+          "text": {"type": "string", "maxLength": 4000},
+          "shape": {"type": "string", "enum": ["rectangle", "ellipse", "diamond"]},
+          "color": {"type": "string", "enum": ["gray", "red", "orange", "yellow", "green", "blue", "purple", "pink"]},
+          "parent": {"$ref": "#/components/schemas/CanvasElementID"},
+          "from": {"$ref": "#/components/schemas/CanvasElementID"},
+          "to": {"$ref": "#/components/schemas/CanvasElementID"},
+          "artifact_id": {"type": "string", "maxLength": 64},
+          "object_id": {"type": "string", "maxLength": 64},
+          "revision": {"type": "integer", "minimum": 0},
+          "section": {"type": "string", "maxLength": 200}
+        }
+      },
+      "Canvas": {
+        "type": "object",
+        "description": "Structured canvas content, version 1. At most 1,000 elements with unique IDs; cards may cite at most 50 distinct revisions or sections.",
+        "required": ["version", "elements"],
+        "additionalProperties": false,
+        "properties": {
+          "version": {"type": "integer", "enum": [1]},
+          "elements": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {"$ref": "#/components/schemas/CanvasElement"}
+          }
+        }
+      },
+      "CanvasObject": {
+        "type": "object",
+        "description": "One revision of a canvas with its decoded content. `format` is `canvas`, `fields` omits the raw canvas, `body` is the plain text derived from the elements and `references` are the ones its cards make.",
+        "required": ["id", "project_id", "type", "revision", "current_revision", "removed", "format", "title", "body", "fields", "references", "author", "created_at", "canvas"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "project_id": {"$ref": "#/components/schemas/ID"},
+          "type": {"$ref": "#/components/schemas/ObjectType"},
+          "revision": {"type": "integer", "minimum": 1},
+          "current_revision": {"type": "integer", "minimum": 1},
+          "removed": {"type": "boolean", "description": "This revision is a removal."},
+          "format": {"$ref": "#/components/schemas/Format"},
+          "title": {"type": "string"},
+          "body": {"type": "string"},
+          "fields": {
+            "type": "object",
+            "additionalProperties": {"type": "string"}
+          },
+          "references": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/Reference"},
+            "description": "Private notes are left out for clients."
+          },
+          "author": {"$ref": "#/components/schemas/Author"},
+          "created_at": {"$ref": "#/components/schemas/Time"},
+          "canvas": {"$ref": "#/components/schemas/Canvas"}
+        }
+      },
+      "Change": {
+        "type": "object",
+        "description": "Summary of one revision in listings, revisions and history.",
+        "required": ["object_id", "type", "revision", "action", "removed", "format", "title", "author", "created_at"],
+        "additionalProperties": false,
+        "properties": {
+          "object_id": {"$ref": "#/components/schemas/ID"},
+          "type": {"$ref": "#/components/schemas/ObjectType"},
+          "revision": {"type": "integer", "minimum": 1},
+          "action": {"type": "string", "enum": ["create", "update", "undo", "delete"]},
+          "undoes": {"type": "integer", "minimum": 1, "description": "The revision an undo reverts."},
+          "removed": {"type": "boolean"},
+          "format": {"$ref": "#/components/schemas/Format"},
+          "title": {"type": "string"},
+          "author": {"$ref": "#/components/schemas/Author"},
+          "created_at": {"$ref": "#/components/schemas/Time"},
+          "description": {"type": "string", "description": "When to use a skill. Absent for other types."},
+          "excerpt": {"type": "string", "maxLength": 161, "description": "Only in object listings requested with `excerpt=true`, and never on a removed object. At most 160 characters of plain text plus a closing ellipsis when shortened."},
+          "cited_by": {"type": "integer", "minimum": 1, "description": "As in `Object`. Only in object listings requested with `excerpt=true`."}
+        }
+      },
+      "Section": {
+        "type": "object",
+        "required": ["object_id", "title", "section", "revision", "current_revision", "content"],
+        "additionalProperties": false,
+        "properties": {
+          "object_id": {"$ref": "#/components/schemas/ID"},
+          "title": {"type": "string"},
+          "section": {"type": "string"},
+          "revision": {"type": "integer", "minimum": 1},
+          "current_revision": {"type": "integer", "minimum": 1},
+          "content": {"type": "string"}
+        }
+      },
+      "SearchModes": {"type": "array", "items": {"type": "string", "enum": ["fts5", "semantic"]}, "description": "Modes that produced the result. Local `fts5` is always present. `semantic` follows it only when the active embedding profile contributed a result or, for context, ranked the task."},
+      "SearchHit": {
+        "type": "object",
+        "required": ["object_id", "type", "title", "revision", "snippet", "author", "created_at"],
+        "additionalProperties": false,
+        "properties": {
+          "object_id": {"$ref": "#/components/schemas/ID"},
+          "type": {"$ref": "#/components/schemas/ObjectType"},
+          "title": {"type": "string"},
+          "revision": {"type": "integer", "minimum": 1, "description": "The current revision."},
+          "snippet": {"type": "string", "description": "About 240 characters around the first match, or the start of the body. A result found only by semantic search shows the start of its matched passage."},
+          "author": {"$ref": "#/components/schemas/Author"},
+          "created_at": {"$ref": "#/components/schemas/Time"}
+        }
+      },
+      "SearchResult": {
+        "type": "object",
+        "required": ["results", "search_modes"],
+        "additionalProperties": false,
+        "properties": {
+          "results": {"type": "array", "items": {"$ref": "#/components/schemas/SearchHit"}},
+          "search_modes": {"$ref": "#/components/schemas/SearchModes"}
+        }
+      },
+      "ContextItem": {
+        "type": "object",
+        "description": "One object at its current revision. A handoff's title is its objective.",
+        "required": ["id", "revision", "title", "author", "created_at"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "revision": {"type": "integer", "minimum": 1},
+          "title": {"type": "string"},
+          "section": {"type": "string", "description": "The cited section shown in `text`."},
+          "fields": {"type": "object", "additionalProperties": {"type": "string"}},
+          "text": {"type": "string", "description": "The body clipped to 800, 240 or 60 characters, or absent. For documents, the passage matching the task or the cited section."},
+          "text_truncated": {"type": "boolean"},
+          "author": {"type": "string", "description": "Author name of the current revision."},
+          "created_at": {"$ref": "#/components/schemas/Time"},
+          "references": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}}
+        }
+      },
+      "ContextPointer": {
+        "type": "object",
+        "required": ["id", "type", "title"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "type": {"$ref": "#/components/schemas/ObjectType"},
+          "title": {"type": "string"}
+        }
+      },
+      "Context": {
+        "type": "object",
+        "required": ["project", "search_modes", "max_tokens", "tokens", "truncated", "omitted", "handoffs", "decisions", "findings", "documents"],
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "type": "object",
+            "required": ["id", "slug", "name"],
+            "additionalProperties": false,
+            "properties": {"id": {"$ref": "#/components/schemas/ID"}, "slug": {"type": "string"}, "name": {"type": "string"}}
+          },
+          "search_modes": {"$ref": "#/components/schemas/SearchModes"},
+          "max_tokens": {"type": "integer", "minimum": 1, "maximum": 32000},
+          "tokens": {"type": "integer", "minimum": 1, "description": "`cl100k_base` size of this payload, at most `max_tokens`."},
+          "truncated": {"type": "boolean", "description": "Something was omitted or shortened."},
+          "omitted": {"type": "integer", "minimum": 0, "description": "Current objects left out."},
+          "skills": {"type": "array", "description": "The project's skills, to be read by name. Absent when there are none.", "items": {
+            "type": "object",
+            "required": ["name", "description"],
+            "additionalProperties": false,
+            "properties": {"name": {"type": "string"}, "description": {"type": "string", "description": "When to use it, clipped to 240 characters."}}
+          }},
+          "handoffs": {"type": "array", "items": {"$ref": "#/components/schemas/ContextItem"}},
+          "decisions": {"type": "array", "items": {"$ref": "#/components/schemas/ContextItem"}},
+          "findings": {"type": "array", "items": {"$ref": "#/components/schemas/ContextItem"}},
+          "documents": {"type": "array", "items": {"$ref": "#/components/schemas/ContextItem"}},
+          "more": {"type": "array", "items": {"$ref": "#/components/schemas/ContextPointer"}, "description": "Objects left out for lack of budget, for a follow-up read."}
+        }
+      },
+      "SemanticCategory": {"type": "string", "enum": ["rate_limited", "transient", "permanent", "invalid_input", "invalid_response", "provider_failed", "indexing_failed"], "description": "Failure category. Provider messages are never reported."},
+      "SemanticProfileStatus": {
+        "type": "object",
+        "required": ["name", "provider", "endpoint", "model", "dimensions", "request_dimensions", "preprocessing", "has_key", "tested"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string", "description": "Name chosen by the owner."},
+          "provider": {"type": "string", "enum": ["gemini", "openai-compatible"]},
+          "endpoint": {"type": "string", "format": "uri", "description": "Destination base URL, without credentials, query or fragment."},
+          "model": {"type": "string"},
+          "dimensions": {"type": "integer", "minimum": 1, "description": "Exact vector length."},
+          "request_dimensions": {"type": "boolean", "description": "Whether `dimensions` is sent to the provider rather than being the model's native size."},
+          "preprocessing": {"type": "string", "description": "Text formatting version applied before sending."},
+          "has_key": {"type": "boolean", "description": "Whether a key is stored. The key itself is never returned."},
+          "tested": {"type": "boolean", "description": "A test passed and allows one activation."},
+          "last_test": {"oneOf": [{"const": "ok"}, {"$ref": "#/components/schemas/SemanticCategory"}], "description": "Result of the latest completed test since the server started. Absent if none."}
+        }
+      },
+      "SemanticProfileInput": {
+        "type": "object",
+        "required": ["provider"],
+        "additionalProperties": false,
+        "properties": {
+          "provider": {"type": "string", "enum": ["gemini", "openai-compatible"]},
+          "endpoint": {"type": "string", "description": "Base URL including any version prefix, without credentials, query or fragment. `http` only for local hosts. Optional for Gemini."},
+          "model": {"type": "string", "description": "Optional for Gemini: `gemini-embedding-2`."},
+          "dimensions": {"type": "integer", "minimum": 0, "description": "Exact vector length. Optional for Gemini: 128 to 3072, default 3072."},
+          "request_dimensions": {"type": "boolean", "description": "Send `dimensions` to an OpenAI-compatible provider, for models that can shorten their vectors. Gemini always receives them."},
+          "api_key": {"type": "string", "writeOnly": true, "description": "Required for Gemini. Absent or empty keeps the stored key."}
+        }
+      },
+      "SemanticStatus": {
+        "type": "object",
+        "required": ["state", "profiles"],
+        "additionalProperties": false,
+        "properties": {
+          "state": {"type": "string", "enum": ["disabled", "active", "unavailable"], "description": "`unavailable`: the enabled profile is missing or could not be loaded; activate a profile or disable."},
+          "active": {"type": "string", "description": "Name of the active profile. Present while `active`."},
+          "generation": {"type": "integer", "minimum": 1, "description": "Opt-in generation. Present unless `disabled`."},
+          "indexer": {
+            "type": "object",
+            "description": "Progress of the active profile's indexer since it started. Present while `active`.",
+            "required": ["passes", "stored", "skipped", "failed", "idle"],
+            "additionalProperties": false,
+            "properties": {
+              "passes": {"type": "integer", "minimum": 0, "description": "Completed passes over every project."},
+              "stored": {"type": "integer", "minimum": 0, "description": "Objects whose passages were stored."},
+              "skipped": {"type": "integer", "minimum": 0, "description": "Objects changed while being indexed."},
+              "failed": {"type": "integer", "minimum": 0, "description": "Objects left for a later pass after an error."},
+              "idle": {"type": "boolean", "description": "Nothing is pending."},
+              "last_error": {"$ref": "#/components/schemas/SemanticCategory"}
+            }
+          },
+          "last_search": {"$ref": "#/components/schemas/SemanticCategory", "description": "Category of the last failed semantic query."},
+          "profiles": {"type": "array", "items": {"$ref": "#/components/schemas/SemanticProfileStatus"}, "description": "Every profile by name; empty until the owner adds one."}
+        },
+        "examples": [{
+          "state": "active", "active": "gemini", "generation": 3,
+          "indexer": {"passes": 2, "stored": 41, "skipped": 0, "failed": 1, "idle": true, "last_error": "rate_limited"},
+          "profiles": [{"name": "gemini", "provider": "gemini", "endpoint": "https://generativelanguage.googleapis.com/v1beta", "model": "gemini-embedding-001",
+            "dimensions": 768, "request_dimensions": true, "preprocessing": "gemini-retrieval-prefix-v1", "has_key": true, "tested": false, "last_test": "ok"}]
+        }]
+      }
+    }
+  }
+}

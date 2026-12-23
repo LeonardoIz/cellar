@@ -1,0 +1,182 @@
+# Tests Cellar and builds its image natively on linux/amd64 (the only release platform), assembles the image's index
+# in a throwaway local registry on every run, and publishes it to GHCR only for a pushed vX.Y.Z[-PRERELEASE]
+# tag, after every other job passes. Stable releases also move `latest`. Steps live in .github/image.sh.
+name: image
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch: # validation only: publishing needs a tag push
+
+permissions: {}
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  # A commit pushed together with its release tag is checked once, by the tag's run.
+  scope:
+    if: github.event_name == 'push' && github.ref_type == 'branch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      released: ${{ steps.tag.outputs.released }}
+    steps:
+      - id: tag
+        run: |
+          tags=$(git ls-remote --tags "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" 'v*')
+          if grep -q "^$GITHUB_SHA" <<<"$tags"; then echo "released=true" >> "$GITHUB_OUTPUT"; fi
+        env:
+          TOKEN: ${{ github.token }}
+
+  go:
+    name: go (${{ matrix.part }})
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.released != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        part: [core, rest] # about the same time each; `rest` is every package `core` does not name
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ matrix.part }}-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+      - name: Go tests
+        run: |
+          core='/internal/(core|backup|bundle)$'
+          if [ "$PART" = core ]; then
+            go list ./... | grep -E "$core" | xargs go test -race -count=1
+          else
+            go vet ./...
+            go list ./... | grep -vE "$core" | xargs go test -race -count=1
+          fi
+        env:
+          PART: ${{ matrix.part }}
+
+  web:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.released != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Web tests
+        working-directory: web
+        run: npm ci --no-audit --no-fund && npm test && npm run build
+
+  image:
+    name: image (amd64)
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.released != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    services:
+      registry: # disappears with the job
+        image: registry:3@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a
+        ports: ["5000:5000"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.8
+          enable-cache: false
+      - name: Version
+        id: version
+        run: |
+          version=$(.github/image.sh version)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/layers
+          key: layers-${{ runner.os }}-${{ hashFiles('Dockerfile', 'go.mod', 'go.sum', 'web/package-lock.json') }}
+      - name: Build image
+        run: .github/image.sh build "amd64" "${{ steps.version.outputs.version }}" "$RUNNER_TEMP/cellar-amd64.tar"
+        env:
+          CELLAR_BUILD_CACHE: ${{ runner.temp }}/layers
+      - name: Docker recovery trial on the built image
+        run: CELLAR_ACCEPTANCE_IMAGE="cellar-ci:amd64" test/acceptance/run.sh recovery
+      # The same assembly and verification as publish, against the job's own registry.
+      - name: Install crane
+        run: .github/image.sh crane "$RUNNER_TEMP/bin" && echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Assemble and verify index
+        run: |
+          .github/image.sh index "$REPO" "$VERSION" "$RUNNER_TEMP/cellar-amd64.tar"
+          .github/image.sh latest "$REPO" "$VERSION"
+        env:
+          REPO: localhost:5000/cellar
+          VERSION: ${{ steps.version.outputs.version }}
+      - if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-amd64
+          path: ${{ runner.temp }}/cellar-amd64.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [go, web, image]
+    # Only a tag push; the version step rejects tags that are not SemVer.
+    # `scope` is skipped on a tag, so the usual success() would be false: require each job by name.
+    if: >-
+      !cancelled() && needs.go.result == 'success' && needs.web.result == 'success' && needs.image.result == 'success' &&
+      github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      REPO: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install crane
+        run: .github/image.sh crane "$RUNNER_TEMP/bin" && echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-amd64
+          path: ${{ runner.temp }}/images
+      - name: Log in to GHCR
+        run: crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GITHUB_TOKEN"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish and verify index
+        run: .github/image.sh index "$REPO" "$(.github/image.sh version)" "$RUNNER_TEMP"/images/cellar-amd64.tar
+      - name: Move latest
+        if: ${{ !contains(github.ref_name, '-') }} # pre-releases never become the default
+        run: .github/image.sh latest "$REPO" "$(.github/image.sh version)"

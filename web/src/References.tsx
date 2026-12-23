@@ -1,0 +1,265 @@
+import { useState } from "react";
+import { o, p, type Api, type CellarObject, type Change, type Reference, type Section } from "./api";
+import { Loaded, NOUN, TypeTag, useLoad, WhenToUse } from "./ui";
+
+export const MAX_REFERENCES = 50;
+export const MAX_SECTION_BYTES = 200; // the API limit on a reference's section, in UTF-8 bytes
+const tooLong = (h: string) => new TextEncoder().encode(h).length > MAX_SECTION_BYTES;
+export const refKey = (r: Pick<Reference, "object_id" | "cited_revision" | "section">) => `${r.object_id}:${r.cited_revision}:${r.section ?? ""}`;
+
+// Mirrors section() in internal/core/objects.go: ATX headings outside code fences, first match wins.
+export function sections(body: string): string[] {
+  const out: string[] = [];
+  let fence = "";
+  for (const line of body.split("\n")) {
+    const t = line.trim();
+    if (fence) {
+      if (t.startsWith(fence)) fence = "";
+    } else if (t.startsWith("```") || t.startsWith("~~~")) {
+      fence = t.slice(0, 3);
+    } else {
+      const m = t.match(/^(#{1,6})(?:[ \t]+(.*))?$/);
+      if (!m) continue;
+      let text = (m[2] ?? "").trim();
+      const closed = text.replace(/#+$/, "");
+      if (closed === "" || /[ \t]$/.test(closed)) text = closed.trim();
+      if (text && !out.includes(text)) out.push(text);
+    }
+  }
+  return out;
+}
+
+type Props = { api: Api; projectId: string; sourceType: string; refs: Reference[]; onChange: (refs: Reference[]) => void; disabled: boolean };
+
+// Lists the draft's pinned references and adds new ones. Only notes may cite notes, as the API requires.
+export function ReferencePicker({ api, projectId, sourceType, refs, onChange, disabled }: Props) {
+  const [adding, setAdding] = useState(false);
+  const [open, setOpen] = useState(refs.length > 0); // folded until there is something to show or the owner opens it
+  const full = refs.length >= MAX_REFERENCES;
+  return (
+    <details className="panel ref-picker" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>
+        <span>References</span>
+        <small>{refs.length ? `${refs.length} pinned` : "None pinned"}</small>
+      </summary>
+      <section aria-label="Pinned references">
+        {refs.length ? (
+          <ul className="refs">
+            {refs.map((r) => (
+              <li key={refKey(r)} className="ref">
+                <div className="ref-head">
+                  <TypeTag type={r.type} />
+                  <span className="ref-title">{r.title}</span>
+                  {r.section && <span className="muted">§ {r.section}</span>}
+                </div>
+                <p className="ref-meta">
+                  <span>Cited r{r.cited_revision}</span>
+                  {r.outdated && !r.removed && <span className="flag">Newer revision exists</span>}
+                  {r.removed && <span className="flag">{r.purged ? "Deleted for good" : "In the trash"}</span>}
+                  <button
+                    type="button"
+                    className="link"
+                    disabled={disabled}
+                    aria-label={`Remove reference to ${r.title} r${r.cited_revision}${r.section ? ` § ${r.section}` : ""}`}
+                    onClick={() => onChange(refs.filter((x) => refKey(x) !== refKey(r)))}
+                  >
+                    Remove
+                  </button>
+                </p>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="hint">No references. Pin the exact revision, and optionally the section, that supports this {NOUN[sourceType]}.</p>
+        )}
+        {full && <p className="hint">At most {MAX_REFERENCES} references.</p>}
+        {adding ? (
+          <AddReference
+            api={api}
+            projectId={projectId}
+            sourceType={sourceType}
+            taken={new Set(refs.map(refKey))}
+            disabled={disabled}
+            onPin={(r) => (onChange([...refs, r]), setAdding(false))}
+            onCancel={() => setAdding(false)}
+          />
+        ) : (
+          <button type="button" className="secondary small" disabled={disabled || full} onClick={() => setAdding(true)}>
+            Add reference
+          </button>
+        )}
+      </section>
+    </details>
+  );
+}
+
+type AddProps = { api: Api; projectId: string; sourceType: string; taken: Set<string>; disabled: boolean; onPin: (r: Reference) => void; onCancel: () => void };
+
+function AddReference({ api, projectId, sourceType, taken, disabled, onPin, onCancel }: AddProps) {
+  const [source, setSource] = useState("");
+  const [chosenRev, setChosenRev] = useState(0); // 0 follows the current revision
+  const [section, setSection] = useState("");
+
+  const objects = useLoad(
+    () =>
+      api<{ objects: Change[] }>(p(projectId, "/objects")).then((r) =>
+        r.objects.filter((c) => sourceType === "note" || c.type !== "note").sort((a, b) => a.title.localeCompare(b.title)),
+      ),
+    [api, projectId, sourceType],
+  );
+  const revsLoad = useLoad(
+    () => (source ? api<{ revisions: Change[] }>(o(projectId, source, "/revisions")).then((r) => r.revisions) : Promise.resolve(null)),
+    [api, projectId, source],
+  );
+  // Each response is checked against the current choice, so one that arrives late never shows or pins the wrong evidence.
+  const revs = revsLoad.data?.[0]?.object_id === source ? revsLoad.data : null;
+  const citable = revs?.filter((c) => !c.removed).reverse() ?? []; // a removal revision cannot be cited
+  const current = revs?.at(-1)?.revision ?? 0;
+  const revision = chosenRev || citable[0]?.revision || 0;
+  const objLoad = useLoad(
+    () => (source && revision ? api<CellarObject>(o(projectId, source, `?revision=${revision}`)) : Promise.resolve(null)),
+    [api, projectId, source, revision],
+  );
+  const obj = objLoad.data?.id === source && objLoad.data.revision === revision ? objLoad.data : null;
+  const secLoad = useLoad(
+    () =>
+      obj && section
+        ? api<Section>(o(projectId, source, `/section?name=${encodeURIComponent(section)}&revision=${revision}`))
+        : Promise.resolve(null),
+    [api, projectId, obj, section],
+  );
+  const sec = obj && section && secLoad.data?.section === section && secLoad.data.revision === revision ? secLoad.data : null;
+  const headings = obj ? sections(obj.body) : [];
+  const overlong = headings.filter(tooLong).length;
+  const evidence = section ? sec?.content : obj?.body;
+  const ready = !!obj && evidence !== undefined;
+  const duplicate = !!obj && taken.has(refKey({ object_id: source, cited_revision: revision, section }));
+
+  function pin() {
+    if (!obj || !ready || duplicate) return;
+    onPin({
+      object_id: obj.id,
+      type: obj.type,
+      title: obj.title,
+      ...(section ? { section } : {}),
+      cited_revision: revision,
+      current_revision: obj.current_revision,
+      outdated: revision < obj.current_revision,
+      removed: false,
+    });
+  }
+
+  return (
+    <div className="ref-add" role="group" aria-label="Add a reference" onKeyDown={(e) => e.key === "Escape" && (e.preventDefault(), onCancel())}>
+      <Loaded state={objects} what="entries" empty="Nothing to cite yet: this project has no other current entries.">
+        {(list) => (
+          <>
+            <label htmlFor="ref-source">Source</label>
+            <select
+              id="ref-source"
+              value={source}
+              disabled={disabled}
+              onChange={(e) => (setSource(e.target.value), setChosenRev(0), setSection(""))}
+            >
+              <option value="">Choose an entry…</option>
+              {list.map((c) => (
+                <option key={c.object_id} value={c.object_id}>
+                  {c.title} ({c.type === "note" ? "private note" : (NOUN[c.type] ?? c.type)})
+                </option>
+              ))}
+            </select>
+            {sourceType !== "note" && <p className="hint">Private notes cannot be cited here: clients would see a reference to them.</p>}
+          </>
+        )}
+      </Loaded>
+
+      {source && (
+        <Loaded state={{ ...revsLoad, data: revs }} what="revisions">
+          {() => (
+            <>
+              <label htmlFor="ref-revision">Revision</label>
+              <select
+                id="ref-revision"
+                value={revision}
+                disabled={disabled}
+                onChange={(e) => (setChosenRev(Number(e.target.value)), setSection(""))}
+              >
+                {citable.map((c) => (
+                  <option key={c.revision} value={c.revision}>
+                    r{c.revision}
+                    {c.revision === current ? " (current)" : ""}: {c.title}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+        </Loaded>
+      )}
+
+      {source && revision > 0 && (
+        <Loaded state={{ ...objLoad, data: obj }} what="revision">
+          {(x) => (
+            <>
+              <label htmlFor="ref-section">Section</label>
+              <select id="ref-section" value={section} disabled={disabled} onChange={(e) => setSection(e.target.value)}>
+                <option value="">Whole {NOUN[x.type] ?? x.type}</option>
+                {headings.map((h) => (
+                  <option key={h} value={h} disabled={tooLong(h)}>
+                    § {h}
+                    {tooLong(h) ? " (too long to cite)" : ""}
+                  </option>
+                ))}
+              </select>
+              {!headings.length && <p className="hint">r{revision} has no Markdown headings to cite.</p>}
+              {overlong > 0 && (
+                <p className="hint">
+                  {overlong === 1 ? "One heading is" : `${overlong} headings are`} longer than {MAX_SECTION_BYTES} bytes and cannot be cited as a
+                  section. Cite the whole {NOUN[x.type] ?? x.type} or shorten the heading in a new revision.
+                </p>
+              )}
+              <figure className="panel" aria-label="Evidence">
+                <figcaption>
+                  Evidence: {x.title} r{revision}
+                  {section && ` § ${section}`} by {x.author.name}
+                  {revision < x.current_revision && `, current is r${x.current_revision}`}
+                </figcaption>
+                {section ? (
+                  <Loaded state={{ ...secLoad, data: sec }} what="section">
+                    {(s) => <div className="body evidence">{s.content || <span className="muted">Empty section</span>}</div>}
+                  </Loaded>
+                ) : (
+                  <div className="evidence">
+                    {x.type === "handoff" && (
+                      <dl className="facts">
+                        <dt>Objective</dt>
+                        <dd>{x.title}</dd>
+                        <dt>Progress</dt>
+                        <dd>{x.fields?.progress || <span className="muted">Not recorded</span>}</dd>
+                        <dt>Next action</dt>
+                        <dd>{x.fields?.next_action}</dd>
+                      </dl>
+                    )}
+                    {x.type === "skill" && <WhenToUse text={x.fields?.description} />}
+                    {x.body ? (
+                      <div className="body">{x.body}</div>
+                    ) : (
+                      x.type !== "handoff" && <p className="muted">No body. The title is the content.</p>
+                    )}
+                  </div>
+                )}
+              </figure>
+            </>
+          )}
+        </Loaded>
+      )}
+
+      {duplicate && <p className="hint">This revision and section are already pinned.</p>}
+      <div className="actions">
+        <button type="button" className="secondary" disabled={disabled || !ready || duplicate} onClick={pin}>
+          {obj ? `Pin r${revision}${section ? ` § ${section}` : ""}` : "Pin reference"}
+        </button>
+        <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
+      </div>
+    </div>
+  );
+}

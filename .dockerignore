@@ -1,0 +1,15 @@
+*
+!go.mod
+!go.sum
+!LICENSE
+!THIRD_PARTY_NOTICES.txt
+!cmd/
+!internal/
+!deploy/
+!web/
+**/*_test.go
+web/node_modules/
+web/**/node_modules/
+web/src/**/*.test.ts
+web/src/**/*.test.tsx
+internal/webui/build/dist/

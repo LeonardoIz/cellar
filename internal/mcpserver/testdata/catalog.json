@@ -1,0 +1,868 @@
+{
+ "discover": {
+  "operations": [
+   {
+    "description": "Record a decision and its reason citing pinned evidence. Returns the stored object at revision 1.",
+    "effects": "write",
+    "name": "decisions.record"
+   },
+   {
+    "description": "Record a finding (something established) citing pinned evidence. Returns the stored object at revision 1.",
+    "effects": "write",
+    "name": "findings.record"
+   },
+   {
+    "description": "Leave a handoff for the next agent: objective, progress, next action and pinned references. Returns the stored object at revision 1.",
+    "effects": "write",
+    "name": "handoffs.record"
+   },
+   {
+    "description": "List a project's current objects (documents, findings, decisions, handoffs) with ID, type, revision, title and author, to find IDs for read and references.",
+    "effects": "read",
+    "name": "objects.list"
+   },
+   {
+    "description": "List the projects this identity can access: {projects: [{id, slug, name, created_at}]}.",
+    "effects": "read",
+    "name": "projects.list"
+   }
+  ]
+ },
+ "input_schemas": {
+  "canvases.apply": {
+   "additionalProperties": false,
+   "properties": {
+    "delete": {
+     "description": "element IDs to remove",
+     "items": {
+      "type": "string"
+     },
+     "type": [
+      "null",
+      "array"
+     ]
+    },
+    "expected_revision": {
+     "description": "the current revision you read; a stale value fails with conflict and the current_revision",
+     "type": "integer"
+    },
+    "idempotency_key": {
+     "description": "retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters",
+     "type": "string"
+    },
+    "object_id": {
+     "description": "canvas ID",
+     "type": "string"
+    },
+    "project": {
+     "description": "project slug or ID",
+     "type": "string"
+    },
+    "title": {
+     "description": "new title; empty keeps it",
+     "type": "string"
+    },
+    "upsert": {
+     "description": "elements to replace by id or append. kind is text, sticky, shape (shape: rectangle, ellipse or diamond), group, image (artifact_id), card (object_id, section) or arrow (from, to); all but arrow need x, y, width and height; parent names a group; revision 0 pins the current one",
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "artifact_id": {
+        "type": "string"
+       },
+       "color": {
+        "type": "string"
+       },
+       "from": {
+        "type": "string"
+       },
+       "height": {
+        "type": "number"
+       },
+       "id": {
+        "type": "string"
+       },
+       "kind": {
+        "type": "string"
+       },
+       "object_id": {
+        "type": "string"
+       },
+       "parent": {
+        "type": "string"
+       },
+       "revision": {
+        "type": "integer"
+       },
+       "section": {
+        "type": "string"
+       },
+       "shape": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       },
+       "to": {
+        "type": "string"
+       },
+       "width": {
+        "type": "number"
+       },
+       "x": {
+        "type": "number"
+       },
+       "y": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "id",
+       "kind"
+      ],
+      "type": "object"
+     },
+     "type": [
+      "null",
+      "array"
+     ]
+    }
+   },
+   "required": [
+    "project",
+    "object_id",
+    "expected_revision"
+   ],
+   "type": "object"
+  },
+  "canvases.create": {
+   "additionalProperties": false,
+   "properties": {
+    "elements": {
+     "description": "initial elements; see canvases.apply for the element model",
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "artifact_id": {
+        "type": "string"
+       },
+       "color": {
+        "type": "string"
+       },
+       "from": {
+        "type": "string"
+       },
+       "height": {
+        "type": "number"
+       },
+       "id": {
+        "type": "string"
+       },
+       "kind": {
+        "type": "string"
+       },
+       "object_id": {
+        "type": "string"
+       },
+       "parent": {
+        "type": "string"
+       },
+       "revision": {
+        "type": "integer"
+       },
+       "section": {
+        "type": "string"
+       },
+       "shape": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       },
+       "to": {
+        "type": "string"
+       },
+       "width": {
+        "type": "number"
+       },
+       "x": {
+        "type": "number"
+       },
+       "y": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "id",
+       "kind"
+      ],
+      "type": "object"
+     },
+     "type": [
+      "null",
+      "array"
+     ]
+    },
+    "idempotency_key": {
+     "description": "retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters",
+     "type": "string"
+    },
+    "project": {
+     "description": "project slug or ID",
+     "type": "string"
+    },
+    "title": {
+     "description": "1 to 200 characters",
+     "type": "string"
+    }
+   },
+   "required": [
+    "project",
+    "title"
+   ],
+   "type": "object"
+  },
+  "canvases.list": {
+   "additionalProperties": false,
+   "properties": {
+    "project": {
+     "description": "project slug or ID",
+     "type": "string"
+    }
+   },
+   "required": [
+    "project"
+   ],
+   "type": "object"
+  },
+  "canvases.read": {
+   "additionalProperties": false,
+   "properties": {
+    "ids": {
+     "description": "return only these element IDs; at most 200",
+     "items": {
+      "type": "string"
+     },
+     "type": [
+      "null",
+      "array"
+     ]
+    },
+    "limit": {
+     "description": "1 to 200 elements, default 100; a page also stops at about 192 KiB",
+     "type": "integer"
+    },
+    "object_id": {
+     "description": "canvas ID",
+     "type": "string"
+    },
+    "offset": {
+     "description": "skip this many matching elements; pass next_offset to continue",
+     "type": "integer"
+    },
+    "project": {
+     "description": "project slug or ID",
+     "type": "string"
+    },
+    "region": {
+     "additionalProperties": false,
+     "description": "return only elements whose box intersects this rectangle; an arrow matches when either end does",
+     "properties": {
+      "height": {
+       "description": "positive",
+       "type": "number"
+      },
+      "width": {
+       "description": "positive",
+       "type": "number"
+      },
+      "x": {
+       "type": "number"
+      },
+      "y": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "x",
+      "y",
+      "width",
+      "height"
+     ],
+     "type": [
+      "null",
+      "object"
+     ]
+    },
+    "revision": {
+     "description": "revision number; 0 or absent means current. Pass the returned revision when paging",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "project",
+    "object_id"
+   ],
+   "type": "object"
+  },
+  "decisions.record": {
+   "additionalProperties": false,
+   "properties": {
+    "body": {
+     "description": "optional Markdown detail, at most 256 KiB",
+     "type": "string"
+    },
+    "idempotency_key": {
+     "description": "retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters",
+     "type": "string"
+    },
+    "project": {
+     "description": "project slug or ID",
+     "type": "string"
+    },
+    "references": {
+     "description": "evidence: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50",
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "object_id": {
+        "type": "string"
+       },
+       "revision": {
+        "type": "integer"
+       },
+       "section": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "object_id"
+      ],
+      "type": "object"
+     },
+     "type": [
+      "null",
+      "array"
+     ]
+    },
+    "title": {
+     "description": "the statement itself, 1 to 200 characters",
+     "type": "string"
+    }
+   },
+   "required": [
+    "project",
+    "title"
+   ],
+   "type": "object"
+  },
+  "documents.create": {
+   "additionalProperties": false,
+   "properties": {
+    "body": {
+     "description": "Markdown, at most 256 KiB",
+     "type": "string"
+    },
+    "idempotency_key": {
+     "description": "retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters",
+     "type": "string"
+    },
+    "project": {
+     "description": "project slug or ID",
+     "type": "string"
+    },
+    "references": {
+     "description": "evidence: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50",
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "object_id": {
+        "type": "string"
+       },
+       "revision": {
+        "type": "integer"
+       },
+       "section": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "object_id"
+      ],
+      "type": "object"
+     },
+     "type": [
+      "null",
+      "array"
+     ]
+    },
+    "title": {
+     "description": "1 to 200 characters",
+     "type": "string"
+    }
+   },
+   "required": [
+    "project",
+    "title"
+   ],
+   "type": "object"
+  },
+  "documents.update": {
+   "additionalProperties": false,
+   "properties": {
+    "body": {
+     "description": "new Markdown body; absent keeps it",
+     "type": [
+      "null",
+      "string"
+     ]
+    },
+    "expected_revision": {
+     "description": "the current revision you read; a stale value fails with conflict and the current_revision",
+     "type": "integer"
+    },
+    "idempotency_key": {
+     "description": "retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters",
+     "type": "string"
+    },
+    "next_action": {
+     "description": "handoffs only: new next action; absent keeps it",
+     "type": [
+      "null",
+      "string"
+     ]
+    },
+    "object_id": {
+     "description": "object ID",
+     "type": "string"
+    },
+    "progress": {
+     "description": "handoffs only: new progress; absent keeps it, empty clears it",
+     "type": [
+      "null",
+      "string"
+     ]
+    },
+    "project": {
+     "description": "project slug or ID",
+     "type": "string"
+    },
+    "references": {
+     "description": "replaces every reference; absent keeps them pinned as they are",
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "object_id": {
+        "type": "string"
+       },
+       "revision": {
+        "type": "integer"
+       },
+       "section": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "object_id"
+      ],
+      "type": "object"
+     },
+     "type": [
+      "null",
+      "array"
+     ]
+    },
+    "title": {
+     "description": "new title (a handoff's objective); absent keeps it",
+     "type": [
+      "null",
+      "string"
+     ]
+    }
+   },
+   "required": [
+    "project",
+    "object_id",
+    "expected_revision"
+   ],
+   "type": "object"
+  },
+  "findings.record": {
+   "additionalProperties": false,
+   "properties": {
+    "body": {
+     "description": "optional Markdown detail, at most 256 KiB",
+     "type": "string"
+    },
+    "idempotency_key": {
+     "description": "retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters",
+     "type": "string"
+    },
+    "project": {
+     "description": "project slug or ID",
+     "type": "string"
+    },
+    "references": {
+     "description": "evidence: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50",
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "object_id": {
+        "type": "string"
+       },
+       "revision": {
+        "type": "integer"
+       },
+       "section": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "object_id"
+      ],
+      "type": "object"
+     },
+     "type": [
+      "null",
+      "array"
+     ]
+    },
+    "title": {
+     "description": "the statement itself, 1 to 200 characters",
+     "type": "string"
+    }
+   },
+   "required": [
+    "project",
+    "title"
+   ],
+   "type": "object"
+  },
+  "handoffs.record": {
+   "additionalProperties": false,
+   "properties": {
+    "body": {
+     "description": "optional Markdown detail",
+     "type": "string"
+    },
+    "idempotency_key": {
+     "description": "retrying with the same key returns the original result instead of writing twice",
+     "type": "string"
+    },
+    "next_action": {
+     "description": "the next concrete step",
+     "type": "string"
+    },
+    "objective": {
+     "description": "what the task is for, 1 to 200 characters",
+     "type": "string"
+    },
+    "progress": {
+     "description": "what is already done",
+     "type": "string"
+    },
+    "project": {
+     "description": "project slug or ID",
+     "type": "string"
+    },
+    "references": {
+     "description": "evidence: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50",
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "object_id": {
+        "type": "string"
+       },
+       "revision": {
+        "type": "integer"
+       },
+       "section": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "object_id"
+      ],
+      "type": "object"
+     },
+     "type": [
+      "null",
+      "array"
+     ]
+    }
+   },
+   "required": [
+    "project",
+    "objective",
+    "next_action"
+   ],
+   "type": "object"
+  },
+  "memory.update": {
+   "additionalProperties": false,
+   "properties": {
+    "body": {
+     "description": "new Markdown body; absent keeps it",
+     "type": [
+      "null",
+      "string"
+     ]
+    },
+    "expected_revision": {
+     "description": "the current revision you read; a stale value fails with conflict and the current_revision",
+     "type": "integer"
+    },
+    "idempotency_key": {
+     "description": "retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters",
+     "type": "string"
+    },
+    "next_action": {
+     "description": "handoffs only: new next action; absent keeps it",
+     "type": [
+      "null",
+      "string"
+     ]
+    },
+    "object_id": {
+     "description": "object ID",
+     "type": "string"
+    },
+    "progress": {
+     "description": "handoffs only: new progress; absent keeps it, empty clears it",
+     "type": [
+      "null",
+      "string"
+     ]
+    },
+    "project": {
+     "description": "project slug or ID",
+     "type": "string"
+    },
+    "references": {
+     "description": "replaces every reference; absent keeps them pinned as they are",
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "object_id": {
+        "type": "string"
+       },
+       "revision": {
+        "type": "integer"
+       },
+       "section": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "object_id"
+      ],
+      "type": "object"
+     },
+     "type": [
+      "null",
+      "array"
+     ]
+    },
+    "title": {
+     "description": "new title (a handoff's objective); absent keeps it",
+     "type": [
+      "null",
+      "string"
+     ]
+    }
+   },
+   "required": [
+    "project",
+    "object_id",
+    "expected_revision"
+   ],
+   "type": "object"
+  },
+  "objects.list": {
+   "additionalProperties": false,
+   "properties": {
+    "project": {
+     "description": "project slug or ID",
+     "type": "string"
+    },
+    "type": {
+     "description": "document, finding, decision or handoff; empty lists all",
+     "type": "string"
+    }
+   },
+   "required": [
+    "project"
+   ],
+   "type": "object"
+  },
+  "projects.list": {
+   "additionalProperties": false,
+   "type": "object"
+  }
+ },
+ "tools": [
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": true,
+    "readOnlyHint": true
+   },
+   "description": "Resume work with cited handoffs, decisions, findings and document passages within max_tokens (cl100k_base). If enabled by the owner, an embedding provider receives the task. search_modes reports fts5 and any semantic contribution.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "max_tokens": {
+      "description": "budget in cl100k_base tokens for the returned text, 1 to 32000, default 2000",
+      "type": "integer"
+     },
+     "project": {
+      "description": "project slug or ID",
+      "type": "string"
+     },
+     "task": {
+      "description": "what you are about to work on; ranks matching items first",
+      "type": "string"
+     }
+    },
+    "required": [
+     "project"
+    ],
+    "type": "object"
+   },
+   "name": "context"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true
+   },
+   "description": "Describe one operation: {name, description, effects, input_schema}.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "description": "operation name from discover",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "type": "object"
+   },
+   "name": "describe"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true
+   },
+   "description": "Find operations to run with execute. Returns {operations: [{name, description, effects}]}, best match first.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "query": {
+      "description": "words describing what you want to do; empty lists every operation",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "name": "discover"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false
+   },
+   "description": "Run an operation found with discover, with arguments matching its input_schema. Writes accept idempotency_key for safe retries.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "arguments": {
+      "description": "object of arguments matching the operation's input_schema from describe; may be omitted or null when it needs none"
+     },
+     "name": {
+      "description": "operation name from discover",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "type": "object"
+   },
+   "name": "execute"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true
+   },
+   "description": "Read one object at its current or a given revision, or only one Markdown section of it. A section result has {object_id, title, section, revision, current_revision, content}.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "object_id": {
+      "description": "object ID",
+      "type": "string"
+     },
+     "project": {
+      "description": "project slug or ID",
+      "type": "string"
+     },
+     "revision": {
+      "description": "revision number; 0 or absent means current",
+      "type": "integer"
+     },
+     "section": {
+      "description": "exact Markdown heading text; returns only that section",
+      "type": "string"
+     }
+    },
+    "required": [
+     "project",
+     "object_id"
+    ],
+    "type": "object"
+   },
+   "name": "read"
+  },
+  {
+   "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": true,
+    "readOnlyHint": true
+   },
+   "description": "Search current project objects, best first. If enabled by the owner, an embedding provider receives the query. Returns {results, search_modes} with fts5 and any semantic contribution.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "limit": {
+      "description": "1 to 50, default 10",
+      "type": "integer"
+     },
+     "project": {
+      "description": "project slug or ID",
+      "type": "string"
+     },
+     "query": {
+      "description": "plain words; every word must match",
+      "type": "string"
+     }
+    },
+    "required": [
+     "project",
+     "query"
+    ],
+    "type": "object"
+   },
+   "name": "search"
+  }
+ ]
+}

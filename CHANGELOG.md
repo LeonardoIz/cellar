@@ -1,0 +1,16 @@
+# Changelog
+
+Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the API or the MCP operations.
+
+## 0.1.0 - 2026-12-23
+
+First public release.
+
+- Projects with Markdown notes, canvases, decisions, findings, handoffs, skills and versioned files, and a Global space for everything else.
+- Immutable revisions with author, comparison, undo and references pinned to a revision.
+- An MCP server with six tools: context within a token budget, search, reading, and a catalog of operations on demand.
+- A REST API with an OpenAPI 3.1 contract.
+- Sign-in with OpenID Connect, a password or a token, and OAuth for MCP clients, with three levels of access.
+- Local full-text search, and optional semantic search with Gemini or an OpenAI-compatible service.
+- Artifact pages and temporary links on a separate, sandboxed hostname.
+- A 30-day trash, consistent backups, project bundles and a ZIP download.

@@ -1,0 +1,9 @@
+{
+  "name": "cellar-e2e",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "playwright-core": "1.65.1"
+  }
+}

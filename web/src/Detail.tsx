@@ -1,0 +1,362 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ApiError, o, type Api, type CellarObject, type Change, type Reference, type Section } from "./api";
+import { CanvasView } from "./Canvas";
+import { DeleteButton, deleteEntry, type Deletable } from "./Delete";
+import { Compare } from "./Compare";
+import { frontmatter, Markdown } from "./markdown";
+import { Attachment } from "./media";
+import { Modes, Outline, readingTime } from "./Prose";
+import { dateTimeFormat, describe, Loaded, message, NOUN, TypeTag, useLoad, useRefresh, WhenToUse } from "./ui";
+
+// back: where the Back link returns, when this entry was opened from another entry's reference.
+export type Selection = { objectId: string; revision: number; back?: { to: Selection; title: string } };
+
+type Props = {
+  api: Api;
+  projectId: string;
+  selection: Selection;
+  onSelect: (s: Selection) => void;
+  onChanged: () => void;
+  onDeleted: (gone: Deletable[]) => void;
+  onEdit: (latest: CellarObject) => void;
+  refresh: number; // changes when this project changed: current revisions and reference states may differ
+  draft?: boolean; // an unsaved draft of this entry waits in the hidden editor
+  onOpenArtifact?: (id: string, revision: number) => void;
+};
+
+// Mount one Detail per project and object (App keys it), so nothing from another object survives a switch.
+export function Detail({ api, projectId, selection, onSelect, onChanged, onDeleted, onEdit, refresh, draft, onOpenArtifact }: Props) {
+  const { objectId, revision } = selection;
+  // Another revision of this object keeps the way back.
+  const show = (n: number) => onSelect({ objectId, revision: n, back: selection.back });
+  // Keeps the shown revision while another revision of this object loads, so Undo keeps its result message.
+  const obj = useLoad(() => api<CellarObject>(o(projectId, objectId, `?revision=${revision}`)), [api, projectId, objectId, revision], true);
+  const revs = useLoad(
+    () => api<{ revisions: Change[] }>(o(projectId, objectId, "/revisions")).then((r) => r.revisions),
+    [api, projectId, objectId],
+  );
+  // Reloading keeps the shown revision and focus: only its metadata (current revision, references) can change.
+  useRefresh(refresh, obj.reload);
+  useRefresh(refresh, revs.reload);
+  // The comparison opens on demand and closes when another revision is chosen.
+  const [comparing, setComparing] = useState(false);
+  useEffect(() => setComparing(false), [revision]);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const article = useRef<HTMLElement>(null);
+  // Remember what had focus when this revision was asked for; a late load moves focus only if the owner has not moved on.
+  const trigger = useRef<Element | null>(null);
+  useLayoutEffect(() => void (trigger.current = document.activeElement), [objectId, revision]);
+  useEffect(() => {
+    const h = heading.current;
+    const a = document.activeElement;
+    if (h && (!a || a === document.body || a === trigger.current || a.closest("[hidden]") || h.closest(".entry")?.contains(a))) h.focus();
+  }, [obj.data?.id, obj.data?.revision]);
+
+  return (
+    <Loaded state={obj} what="revision">
+      {(x) => (
+        <div className={x.format === "canvas" ? "entry-body" : "entry-body doc"}>
+          <section className="reading">
+            <div className="head">
+              <h1 ref={heading} tabIndex={-1} data-title={x.id}>{x.title}</h1>
+              {x.revision < x.current_revision ? (
+                <button className="secondary" onClick={() => show(x.current_revision)}>View current</button>
+              ) : (
+                // Only the latest live revision is editable, so an edit never starts from history. A canvas opens in
+                // its visual editor, never as text.
+                !x.removed && x.type in NOUN && <Modes mode="read" editLabel={`Edit ${x.format === "canvas" ? "canvas" : NOUN[x.type]}`} onEdit={() => onEdit(x)} onRead={() => {}} />
+              )}
+            </div>
+            <div className="meta">
+              <TypeTag type={x.type} format={x.format} />
+              <span>{x.author.name}</span>
+              <time dateTime={x.created_at}>{dateTimeFormat.format(new Date(x.created_at))}</time>
+              <span>r{x.revision} of r{x.current_revision}</span>
+              {x.format !== "canvas" && x.body && <span>{readingTime(x.body)}</span>}
+              {x.format !== "canvas" && frontmatter(x.body ?? "").tags.map((t) => <span key={t} className="md-tag">#{t}</span>)}
+            </div>
+          </section>
+          {draft && x.revision === x.current_revision && <p className="note" role="status">You have an unsaved draft of this {NOUN[x.type]}. Choose Edit to continue it.</p>}
+
+          {x.revision < x.current_revision && (
+            <div className="note row spread">
+              <p>Historical revision. The current revision is r{x.current_revision}.</p>
+              <button className="secondary small" aria-expanded={comparing} aria-controls={comparing ? "compare" : undefined} onClick={() => setComparing(!comparing)}>
+                {comparing ? "Hide comparison" : "Compare revisions"}
+              </button>
+            </div>
+          )}
+          {comparing && x.revision < x.current_revision && (
+            <div id="compare">
+              <Compare api={api} projectId={projectId} selected={x} />
+            </div>
+          )}
+          {revs.data?.at(-1)?.removed && <InTrash api={api} id={x.id} onRestored={() => (onChanged(), revs.reload(), show(revs.data!.at(-1)!.revision + 1))} />}
+
+          {/* While comparing, the panes show this revision's fields and body; references keep their own actions below. */}
+          {!comparing && x.type === "handoff" && !x.removed && (
+            <dl className="facts">
+              <dt>Objective</dt>
+              <dd>{x.title}</dd>
+              <dt>Progress</dt>
+              <dd>{x.fields?.progress || <span className="muted">Not recorded</span>}</dd>
+              <dt>Next action</dt>
+              <dd>{x.fields?.next_action}</dd>
+            </dl>
+          )}
+
+          {!comparing && x.type === "skill" && !x.removed && <WhenToUse text={x.fields?.description} />}
+
+          {!comparing && x.format === "canvas" && <CanvasView api={api} projectId={projectId} obj={x} />}
+          {/* A canvas body is plain text derived from its elements: shown as is, never as Markdown and never its JSON. */}
+          {!comparing && x.format === "canvas" && (
+            x.body ? (
+              <details className="panel">
+                <summary><span>Text version</span><small>What search and agents read</small></summary>
+                <div className="canvas-text" role="region" aria-label="Canvas text">{x.body}</div>
+              </details>
+            ) : <p className="empty">This canvas is empty.</p>
+          )}
+          {/* Untrusted text: the renderer only ever produces React text nodes, never HTML or links; images only from this project's attachments. */}
+          {!comparing && x.format !== "canvas" && x.body && (
+            <div className="doc-body">
+            <Outline root={article} text={x.body} />
+            <article ref={article} className="markdown" aria-label="Body">
+              <Markdown
+                text={x.body}
+                media={(src, alt) => <Attachment api={api} projectId={projectId} src={src} alt={alt} onOpen={onOpenArtifact} />}
+                wiki={(name, label) => {
+                  // Only a pinned reference becomes a way through: the server already checked who may see it.
+                  // [[Title|label]] matches the title and shows the label.
+                  const matches = x.references?.filter((r) => r.title === name && !r.purged);
+                  const r = matches?.[0];
+                  if (matches?.some((m) => m.object_id !== r?.object_id || m.cited_revision !== r?.cited_revision)) return null;
+                  return r && (
+                    <button type="button" className="link md-wiki" onClick={() => onSelect({ objectId: r.object_id, revision: r.cited_revision, back: { to: selection, title: x.title } })}>
+                      {label}
+                    </button>
+                  );
+                }}
+              />
+            </article>
+            </div>
+          )}
+
+          <section className="sources">
+            {!!x.references?.length && (
+              <section aria-labelledby="refs-title">
+                <h2 id="refs-title">References</h2>
+                <ul className="lines">
+                  {x.references.map((r, i) => (
+                    <RefItem
+                      key={`${r.object_id}:${r.cited_revision}:${r.section}:${i}`}
+                      id={`ref-${i}`}
+                      api={api}
+                      projectId={projectId}
+                      r={r}
+                      onOpen={() => onSelect({ objectId: r.object_id, revision: r.cited_revision, back: { to: selection, title: x.title } })}
+                    />
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            <details className="panel history">
+              <summary>
+                <span>Revision history</span>
+                {revs.data && <small>{revs.data.length === 1 ? "1 revision" : `${revs.data.length} revisions`}</small>}
+              </summary>
+              <div>
+                <Undo api={api} projectId={projectId} objectId={objectId} revs={revs} onSelect={show} onChanged={onChanged} />
+                <Loaded state={revs} what="revisions">
+                  {(list) => (
+                    <ol className="lines" aria-label="Revisions of this entry">
+                      {list.map((c, i) => (
+                        <li key={c.revision} className="line row">
+                          <button className="link strong" aria-current={c.revision === x.revision ? "true" : undefined} onClick={() => show(c.revision)}>
+                            {list[i - 1]?.removed && !c.removed ? `r${c.revision} restored` : describe(c)}
+                          </button>
+                          <span className="flex">by {c.author.name}</span>
+                          <time className="faint" dateTime={c.created_at}>{dateTimeFormat.format(new Date(c.created_at))}</time>
+                        </li>
+                      )).reverse()}
+                    </ol>
+                  )}
+                </Loaded>
+              </div>
+            </details>
+            {/* The latest revision is the one deleted. A waiting draft would have nowhere to be saved. */}
+            {x.revision === x.current_revision && !x.removed && !draft && (
+              <DeleteButton item={{ id: x.id, revision: x.revision, title: x.title, cited: x.cited_by }} remove={deleteEntry(api, projectId)} onDeleted={onDeleted} />
+            )}
+          </section>
+        </div>
+      )}
+    </Loaded>
+  );
+}
+
+// What an entry in the trash shows instead of its actions.
+function InTrash({ api, id, onRestored }: { api: Api; id: string; onRestored: () => void }) {
+  const [state, setState] = useState<"" | "busy" | { error: string }>("");
+  async function restore() {
+    setState("busy");
+    try {
+      await api(`/trash/${encodeURIComponent(id)}/restore`, { method: "POST" });
+      onRestored();
+    } catch (err) {
+      setState({ error: message(err) });
+    }
+  }
+  return (
+    <div className="note row spread">
+      <p>This entry is in the trash.{typeof state === "object" && <span role="alert" className="error"> Not restored: {state.error}</span>}</p>
+      <button className="secondary small" disabled={state === "busy"} onClick={restore}>{state === "busy" ? "Restoring…" : "Restore"}</button>
+    </div>
+  );
+}
+
+type UndoProps = Omit<Props, "selection" | "onEdit" | "refresh" | "onSelect" | "onDeleted"> & { objectId: string; revs: ReturnType<typeof useLoad<Change[]>>; onSelect: (revision: number) => void };
+
+type UndoState =
+  | { step: "idle" }
+  | { step: "confirm" }
+  | { step: "busy" }
+  | { step: "done"; text: string }
+  | { step: "conflict"; text: string; current?: number }
+  | { step: "error"; text: string };
+
+function Undo({ api, projectId, objectId, revs, onSelect, onChanged }: UndoProps) {
+  const [state, setState] = useState<UndoState>({ step: "idle" });
+  const confirmRef = useRef<HTMLDivElement>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (state.step === "confirm") confirmRef.current?.focus();
+  }, [state.step]);
+
+  const latest = revs.data?.at(-1);
+  // Undo goes back to an earlier text. Deleting and restoring have their own buttons.
+  if (!latest || latest.revision === 1 || latest.removed || revs.data!.at(-2)?.removed) return null;
+  const n = latest.revision;
+
+  async function undo() {
+    setState({ step: "busy" });
+    try {
+      const res = await api<CellarObject>(o(projectId, objectId, "/undo"), {
+        method: "POST",
+        body: { expected_revision: n },
+        headers: { "Idempotency-Key": `ui-undo-${crypto.randomUUID()}` },
+      });
+      setState({
+        step: "done",
+        text: `Undid r${n}. r${res.revision} is now current.`,
+      });
+      revs.reload();
+      onChanged();
+      if (mounted.current) onSelect(res.revision); // the owner may have moved on to another object
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setState({ step: "conflict", text: err.message.replace(/^conflict: /, ""), current: err.currentRevision });
+      } else {
+        setState({ step: "error", text: message(err) });
+      }
+    }
+  }
+
+  function loadLatest(current?: number) {
+    setState({ step: "idle" });
+    revs.reload();
+    onChanged();
+    if (current) onSelect(current);
+  }
+
+  return (
+    <section className="undo line" aria-label="Undo">
+      <p>
+        Latest change: <strong>{describe(latest)}</strong> by {latest.author.name}.
+      </p>
+      {state.step === "confirm" || state.step === "busy" ? (
+        <div role="alertdialog" aria-labelledby="undo-q" aria-describedby="undo-effect" tabIndex={-1} ref={confirmRef} className="confirm">
+          <p id="undo-q"><strong>Undo r{n}?</strong></p>
+          <p id="undo-effect">Adds r{n + 1} with the content of r{n - 1}. No revision is deleted.</p>
+          <div className="actions">
+            <button className="danger" onClick={undo} disabled={state.step === "busy"}>
+              {state.step === "busy" ? "Undoing…" : `Confirm undo of r${n}`}
+            </button>
+            <button className="secondary" onClick={() => setState({ step: "idle" })} disabled={state.step === "busy"}>Cancel</button>
+          </div>
+        </div>
+      ) : (
+        <button className="secondary small" onClick={() => setState({ step: "confirm" })}>
+          Undo r{n}…
+        </button>
+      )}
+      {state.step === "done" && <p role="status" className="success">{state.text}</p>}
+      {state.step === "conflict" && (
+        <div role="alert" className="error-box">
+          <p>Another change came first ({state.text}). Review the latest revision before undoing.</p>
+          <button className="secondary small" onClick={() => loadLatest(state.current)}>Load latest revision</button>
+        </div>
+      )}
+      {state.step === "error" && <p role="alert" className="error">Undo failed: {state.text}</p>}
+    </section>
+  );
+}
+
+function RefItem({ id, api, projectId, r, onOpen }: { id: string; api: Api; projectId: string; r: Reference; onOpen: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li className="line">
+      <div className="row">
+        <div className="flex largetext">
+          <span id={id} className="ref-title">{r.title}</span>
+          <small className="parts">
+            <span><TypeTag type={r.type} /></span>
+            {r.section && <span>§ {r.section}</span>}
+            <span>Cited r{r.cited_revision}</span>
+            {!r.purged && <span>Current r{r.current_revision}</span>}
+            {r.outdated && !r.removed && <span className="flag">Newer revision exists</span>}
+            {r.removed && <span className="flag">{r.purged ? "Deleted for good" : "In the trash"}</span>}
+          </small>
+        </div>
+        {r.section && !r.purged && (
+          <button className="secondary small" aria-expanded={open} aria-describedby={id} onClick={() => setOpen(!open)}>
+            {open ? "Hide section" : r.outdated ? "Compare section" : "Show section"}
+          </button>
+        )}
+        {!r.purged && <button className="link" aria-describedby={id} onClick={onOpen}>Open r{r.cited_revision}</button>}
+      </div>
+      {open && r.section && (
+        <div className="diff">
+          <SectionPane api={api} projectId={projectId} r={r} revision={r.cited_revision} label={`Cited r${r.cited_revision}`} />
+          {r.outdated && <SectionPane api={api} projectId={projectId} r={r} revision={r.current_revision} label={`Current r${r.current_revision}`} />}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function SectionPane({ api, projectId, r, revision, label }: { api: Api; projectId: string; r: Reference; revision: number; label: string }) {
+  const sec = useLoad(
+    () => api<Section>(o(projectId, r.object_id, `/section?name=${encodeURIComponent(r.section!)}&revision=${revision}`)),
+    [api, projectId, r.object_id, r.section, revision],
+  );
+  return (
+    <figure className="panel" aria-label={label}>
+      <figcaption>{label}</figcaption>
+      {sec.error instanceof ApiError && sec.error.status === 404 ? (
+        <p className="muted">This section is not present in r{revision}.</p>
+      ) : (
+        <Loaded state={sec} what="section">
+          {(s) => <div className="markdown">{s.content ? <Markdown text={s.content} /> : <span className="muted">Empty section</span>}</div>}
+        </Loaded>
+      )}
+    </figure>
+  );
+}

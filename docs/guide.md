@@ -1,0 +1,63 @@
+# Use the web view
+
+## Find your way
+
+- **Home** lists your spaces, which are **Global** and every project, with the latest handoffs to resume and what changed last. The map draws your items and the references between them. Turn it off in **Settings**, **Account**.
+- **Global** holds instructions, decisions, findings and skills for any task, outside every project.
+- **Artifacts** lists the files of every project.
+- **Search and commands** opens with **Ctrl** or **Cmd** + **K**, or `/`. It finds entries, moves between pages and creates new ones.
+
+A project has four sections:
+
+| Section | Holds |
+| --- | --- |
+| **Documents** | Notes in Markdown and visual canvases, private or shared |
+| **Memory** | Handoffs, decisions, findings and skills, and a preview of what an agent receives |
+| **Artifacts** | Files with versions, previews and links |
+| **Activity** | Every change in the project, with its author |
+
+## Private and shared
+
+Notes and canvases are **Private** by default. Only you can see them, and no agent can, whatever its access. **Shared** ones, and everything in **Memory** and **Artifacts**, are readable by every connected client. You choose when you create an entry.
+
+## Write
+
+Notes are GitHub-flavoured Markdown, with tables, task lists, alerts, footnotes, highlighted code, math and Mermaid diagrams. HTML in a note is shown as text, except `<kbd>`, `<mark>` and `<details>`. Images are never loaded from other sites.
+
+- Type `[[` to link another entry of the project. The link pins the current revision of that entry as a reference.
+- **Attach files**, paste or drop to add images, audio or video. They become [artifacts](artifacts.md) that every client can read, also when the note is private, so Cellar asks first.
+- A reference pins one revision of an entry, and optionally one section. When the entry changes later, the reference says that it is outdated and shows both versions.
+
+Drafts live only in the open page. Leaving one asks first.
+
+**Revisions and conflicts.** Every save adds a revision. If someone else saved first, Cellar shows their version beside your draft and you choose which to keep. **Revision history** compares revisions and undoes the last one.
+
+**Canvases** hold text, sticky notes, shapes, groups, images, cards that cite an entry and arrows. If an agent changes a canvas while you edit it, your changes are applied on top of its revision. Export a canvas as PNG, SVG or JSON.
+
+## Connections and access
+
+**Settings**, **Account** lists the connected agents. Each has one level of access for every project, including future ones. A change applies from its next request.
+
+| Access | Projects | Global |
+| --- | --- | --- |
+| **Read and write, with Global** (`full`) | Read, write, create, rename, delete and undo | Read, write, delete and restore |
+| **Read and write, without Global** (`projects`) | Read and write | None |
+| **Read only** (`read`) | Read | Read |
+
+Private notes, connections, sign-in, semantic search settings and deleting for good always stay with the owner. Agents that can write can also open an artifact to anyone with its link. Give `read` to one that must not.
+
+Revoking a client is permanent and stops it at its next request. What it wrote keeps its name.
+
+## Delete and restore
+
+**Delete…** moves a project, artifact or entry to **Settings**, **Trash** for 30 days, with its history. After that it is gone for good. If other entries cite it, they keep its title. The slug of a project stays taken while the project is in the trash.
+
+The trash is in the same database as everything else, so it does not replace a [backup](backup.md).
+
+## Take your data out
+
+**Settings**, **Data**, **Download ZIP** saves the current state of everything as files that open without Cellar: Markdown with YAML front matter, [JSON Canvas](https://jsoncanvas.org) and your artifacts. It includes private notes and leaves out earlier revisions and the trash. Cellar cannot import it. To move a project, use a [bundle](backup.md#move-one-project).
+
+## Stored in the browser
+
+The theme and the choice of the map belong to your account. Favorites, folder labels and recent items stay in each browser and are never sent to Cellar.

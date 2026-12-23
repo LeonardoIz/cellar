@@ -1,0 +1,58 @@
+# REST API
+
+The [OpenAPI 3.1 contract](openapi.json) describes every operation under `/api/v1`, with its parameters, bodies, responses and errors. The tests check that it lists exactly the routes the server has. This page covers what applies to all of them.
+
+```sh
+curl -sS https://cellar.example.org/api/v1/projects/harbor-survey/search?q=gauge \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+## Requests
+
+- **Authentication.** `Authorization: Bearer <token>` with the owner's or a client's token. Access is read from the database on every request, so a change applies to the next one.
+- **Bodies** are JSON of at most 1 MiB, with no unknown fields. Artifact uploads are the raw file.
+- **`{project}`** accepts a slug or an ID.
+- **Times** are RFC 3339 in UTC. IDs are UUIDv7.
+
+## Objects and revisions
+
+An entry of a project is an *object* of type `document`, `note`, `finding`, `decision`, `handoff` or `skill`. A `note` is private to the owner. Documents and notes have the format `markdown` or `canvas`, fixed when they are created. Global entries are separate, under `/api/v1/global`.
+
+Every change adds an immutable revision, numbered from 1. Undoing and deleting also add one.
+
+- **Conflicts.** An update sends `expected_revision`, the last revision it saw. If the object changed since, the answer is `409` with `error.current_revision`.
+- **Retries.** With an `Idempotency-Key` header, repeating a write returns the first result. The same key with a different request is `409`.
+- **References** pin a revision of another object in the same project and optionally a section, by its exact heading. At most 50.
+
+## Search
+
+Every word of a query must match, ignoring case and most accents, in the title or the body of current entries. Punctuation has no special meaning. `search_modes` in the answer says whether [semantic search](semantic-search.md) took part; its matches may not contain the words.
+
+## Errors
+
+```json
+{"error": {"code": "not_found", "message": "not found"}}
+```
+
+| Status | Code | Meaning |
+| --- | --- | --- |
+| 400 | `invalid_json`, `invalid` | Malformed body or invalid value |
+| 401 | `unauthenticated` | Missing, unknown or revoked token |
+| 403 | `forbidden` | The caller may not do this |
+| 404 | `not_found` | It does not exist, or the caller may not see it |
+| 409 | `conflict` | Stale revision, used slug or reused idempotency key |
+| 413 | `too_large` | Over the size limit |
+| 415 | `unsupported_media_type` | Wrong content type |
+| 429 | `rate_limited` | Too many failed sign-ins |
+| 500 | `internal` | Unexpected error |
+| 503 | `unavailable` | The database does not answer, or too many open artifact links |
+
+## Live updates
+
+`GET /api/v1/live` is a WebSocket that tells the owner's web view what changed. It accepts only same-origin browser connections.
+
+1. Within 5 seconds the page sends `{"type":"auth","token":"<owner token>"}`, or `{"type":"auth"}` to use its session cookie.
+2. The server answers `{"type":"ready"}`.
+3. After each write it sends a notice with identifiers only, such as `{"type":"change","kind":"objects","project_id":"…","object_id":"…","revision":3}`. `kind` is `projects`, `clients`, `objects`, `artifacts` or `global`.
+
+Notices are not stored. A page that reconnects reloads what it shows. The stream closes with `4401` when the token or session ends, `4403` for a client token and `1013` when there are too many streams or the page falls behind.

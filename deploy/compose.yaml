@@ -1,0 +1,28 @@
+# Cellar behind your own HTTPS reverse proxy. Copy .env.example to .env next to this file, fill it in and run
+# `docker compose up -d`. Every setting is an environment variable; docs/install.md explains each one.
+name: cellar
+services:
+  cellar:
+    image: ${CELLAR_IMAGE:?set the published version to run}
+    restart: unless-stopped
+    ports:
+      - "${CELLAR_BIND:-127.0.0.1}:8080:8080"
+      - "${CELLAR_BIND:-127.0.0.1}:8081:8081" # answers only when CELLAR_ARTIFACT_PUBLIC_URL is set
+    environment:
+      CELLAR_PUBLIC_URL: ${CELLAR_PUBLIC_URL:?set the address of the web view}
+      # Password sign-in
+      CELLAR_USERNAME: ${CELLAR_USERNAME:-}
+      CELLAR_PASSWORD: ${CELLAR_PASSWORD:-}
+      # SSO
+      CELLAR_OIDC_ISSUER: ${CELLAR_OIDC_ISSUER:-}
+      CELLAR_OIDC_CLIENT_ID: ${CELLAR_OIDC_CLIENT_ID:-}
+      CELLAR_OIDC_CLIENT_SECRET: ${CELLAR_OIDC_CLIENT_SECRET:-}
+      CELLAR_OIDC_USERNAME: ${CELLAR_OIDC_USERNAME:-}
+      # Artifact links and previews
+      CELLAR_ARTIFACT_PUBLIC_URL: ${CELLAR_ARTIFACT_PUBLIC_URL:-}
+    volumes:
+      - data:/data
+      - backup:/backup # for `cellar backup`; see docs/backup.md
+volumes:
+  data:
+  backup:

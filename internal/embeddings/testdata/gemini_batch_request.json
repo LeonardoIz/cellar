@@ -1,0 +1,14 @@
+{
+  "requests": [
+    {
+      "model": "models/gemini-embedding-2",
+      "content": {"parts": [{"text": "task: search result | query: alpha"}]},
+      "embedContentConfig": {"outputDimensionality": 128, "autoTruncate": false}
+    },
+    {
+      "model": "models/gemini-embedding-2",
+      "content": {"parts": [{"text": "task: search result | query: beta"}]},
+      "embedContentConfig": {"outputDimensionality": 128, "autoTruncate": false}
+    }
+  ]
+}

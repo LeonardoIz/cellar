@@ -1,0 +1,763 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Object types. Notes are private to the owner; every other type is visible to the
+// clients with access to its project.
+const (
+	TypeDocument = "document"
+	TypeNote     = "note"
+	TypeFinding  = "finding"
+	TypeDecision = "decision"
+	TypeHandoff  = "handoff"
+	TypeSkill    = "skill"
+)
+
+// objectFields lists the extra fields each type accepts. A handoff's title is its objective; a
+// skill's title is its name.
+var objectFields = map[string][]string{
+	TypeDocument: {FieldCanvas},
+	TypeNote:     {FieldCanvas},
+	TypeFinding:  nil,
+	TypeDecision: nil,
+	TypeHandoff:  {"progress", "next_action"},
+	TypeSkill:    {FieldDescription},
+}
+
+const (
+	maxObjectBody  = 256 << 10
+	maxFieldRunes  = 4000
+	maxReferences  = 50
+	maxIdemKeySize = 200
+)
+
+// Author attributes a revision to the principal that wrote it.
+type Author struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+}
+
+// RefInput pins a reference to a revision of another object in the same project,
+// optionally to one Markdown section. Revision 0 pins the target's current revision.
+type RefInput struct {
+	ObjectID string `json:"object_id"`
+	Revision int    `json:"revision,omitempty"`
+	Section  string `json:"section,omitempty"`
+}
+
+// Draft is the content of a new revision.
+type Draft struct {
+	Type       string            `json:"type,omitempty"`
+	Title      string            `json:"title"`
+	Body       string            `json:"body"`
+	Fields     map[string]string `json:"fields,omitempty"`
+	References []RefInput        `json:"references,omitempty"`
+}
+
+// Reference is a stored reference as seen by a reader: the cited revision and the
+// target's current one, so a reader can tell when the evidence has changed.
+type Reference struct {
+	ObjectID        string `json:"object_id"`
+	Type            string `json:"type"`
+	Title           string `json:"title"`
+	Section         string `json:"section,omitempty"`
+	CitedRevision   int    `json:"cited_revision"`
+	CurrentRevision int    `json:"current_revision"`
+	Outdated        bool   `json:"outdated"`
+	Removed         bool   `json:"removed"`
+	// Purged says that the target was deleted for good: only its title remains.
+	Purged bool `json:"purged,omitempty"`
+}
+
+// Object is one revision of an object. Author and CreatedAt belong to that revision.
+type Object struct {
+	ID              string            `json:"id"`
+	ProjectID       string            `json:"project_id"`
+	Type            string            `json:"type"`
+	Revision        int               `json:"revision"`
+	CurrentRevision int               `json:"current_revision"`
+	Removed         bool              `json:"removed"`
+	Format          string            `json:"format"` // markdown, or canvas when fields.canvas holds the content
+	Title           string            `json:"title"`
+	Body            string            `json:"body"`
+	Fields          map[string]string `json:"fields"`
+	References      []Reference       `json:"references"`
+	// CitedBy counts the other entries whose current revision cites any revision of this one.
+	CitedBy   int       `json:"cited_by,omitempty"`
+	Author    Author    `json:"author"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// Change summarizes one revision for listings and history.
+type Change struct {
+	ObjectID  string    `json:"object_id"`
+	Type      string    `json:"type"`
+	Revision  int       `json:"revision"`
+	Action    string    `json:"action"`
+	Undoes    int       `json:"undoes,omitempty"`
+	Removed   bool      `json:"removed"`
+	Format    string    `json:"format"`
+	Title     string    `json:"title"`
+	Author    Author    `json:"author"`
+	CreatedAt time.Time `json:"created_at"`
+	// Description says when to use a skill; other types have none.
+	Description string `json:"description,omitempty"`
+	// Excerpt is a short plain-text line from a current, non-removed entry, set only by
+	// ListObjectsWithExcerpts.
+	Excerpt string `json:"excerpt,omitempty"`
+	// CitedBy is as in Object, set only by ListObjectsWithExcerpts.
+	CitedBy int `json:"cited_by,omitempty"`
+}
+
+// Section is the content under one Markdown heading of an object revision.
+type Section struct {
+	ObjectID        string `json:"object_id"`
+	Title           string `json:"title"`
+	Section         string `json:"section"`
+	Revision        int    `json:"revision"`
+	CurrentRevision int    `json:"current_revision"`
+	Content         string `json:"content"`
+}
+
+// ConflictError reports that an object moved past the expected revision.
+type ConflictError struct {
+	CurrentRevision int
+	msg             string
+}
+
+func (e *ConflictError) Error() string { return "conflict: " + e.msg }
+func (e *ConflictError) Unwrap() error { return ErrConflict }
+
+// RevisionConflict reports a mismatch against a visible object's current revision.
+func RevisionConflict(expected, current int, author string) *ConflictError {
+	return &ConflictError{current, fmt.Sprintf("expected revision %d but the object is at revision %d by %s", expected, current, author)}
+}
+
+// noteFilter hides what was deleted for good, and notes unless ?kind is the owner. It
+// expects the objects table as o.
+const noteFilter = `(o.purged_at IS NULL AND (o.type <> 'note' OR ? = 'owner'))`
+
+// citedBy counts the entries that cite object o now, leaving out notes unless ?kind is the owner.
+const citedBy = `(SELECT count(DISTINCT c.id) FROM refs cf JOIN objects c ON c.id = cf.object_id AND c.current_revision = cf.revision
+	JOIN revisions cv ON cv.object_id = c.id AND cv.revision = c.current_revision
+	WHERE cf.target_id = o.id AND c.id <> o.id AND cv.removed = 0 AND (c.type <> 'note' OR ? = 'owner'))`
+
+// CreateObject stores revision 1 of a new object. With a non-empty idemKey, retrying
+// the same request returns the original result instead of creating a second object.
+func (s *Service) CreateObject(ctx context.Context, actor Principal, projectRef, idemKey string, d Draft) (Object, error) {
+	if d.Type == TypeNote && !actor.IsOwner() {
+		return Object{}, ErrForbidden
+	}
+	if err := prepareCanvas(&d); err != nil {
+		return Object{}, err
+	}
+	if err := validDraft(d); err != nil {
+		return Object{}, err
+	}
+	return s.mutate(ctx, actor, projectRef, idemKey, []any{"create", d}, func(tx *sql.Tx, p Project, now string) (string, int, error) {
+		refs, err := resolveDraft(ctx, tx, actor, p.ID, &d)
+		if err != nil {
+			return "", 0, err
+		}
+		id, err := newID()
+		if err != nil {
+			return "", 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO objects (id, project_id, type, current_revision, created_by, created_at)
+			VALUES (?, ?, ?, 1, ?, ?)`, id, p.ID, d.Type, actor.ID, now); err != nil {
+			return "", 0, err
+		}
+		return id, 1, insertRevision(ctx, tx, id, 1, d, refs, actor.ID, now)
+	})
+}
+
+// UpdateObject stores a new revision. expected must be the current revision, otherwise
+// the update fails with a *ConflictError naming the revision that intervened.
+func (s *Service) UpdateObject(ctx context.Context, actor Principal, projectRef, objectID, idemKey string, expected int, d Draft) (Object, error) {
+	if expected < 1 {
+		return Object{}, fmt.Errorf("%w: expected_revision is required", ErrInvalid)
+	}
+	return s.mutate(ctx, actor, projectRef, idemKey, []any{"update", objectID, expected, d}, func(tx *sql.Tx, p Project, now string) (string, int, error) {
+		h, err := loadHead(ctx, tx, actor, p.ID, objectID, expected)
+		if err != nil {
+			return "", 0, err
+		}
+		if d.Type != "" && d.Type != h.typ {
+			return "", 0, fmt.Errorf("%w: the type of an object cannot change", ErrInvalid)
+		}
+		d.Type = h.typ
+		// A canvas stays a canvas and Markdown stays Markdown, so a stale editor cannot convert one.
+		if _, canvas := d.Fields[FieldCanvas]; canvas != h.canvas {
+			return "", 0, fmt.Errorf("%w: the format of an object cannot change; a canvas is edited through fields.canvas", ErrInvalid)
+		}
+		if err := prepareCanvas(&d); err != nil {
+			return "", 0, err
+		}
+		if err := validDraft(d); err != nil {
+			return "", 0, err
+		}
+		if h.removed {
+			return "", 0, &ConflictError{h.current, "the object is in the trash, restore it first"}
+		}
+		refs, err := resolveDraft(ctx, tx, actor, p.ID, &d)
+		if err != nil {
+			return "", 0, err
+		}
+		rev := h.current + 1
+		if err := insertRevision(ctx, tx, objectID, rev, d, refs, actor.ID, now); err != nil {
+			return "", 0, err
+		}
+		return objectID, rev, setCurrent(ctx, tx, objectID, rev)
+	})
+}
+
+// UndoObject reverts the current revision by adding a new one. Undoing revision 1
+// removes the object from current reads; undoing that removal restores it.
+// History keeps every revision. For the owner or a client with full access.
+func (s *Service) UndoObject(ctx context.Context, actor Principal, projectRef, objectID, idemKey string, expected int) (Object, error) {
+	if err := canManage(ctx, s.db.Read, actor); err != nil {
+		return Object{}, err
+	}
+	if expected < 1 {
+		return Object{}, fmt.Errorf("%w: expected_revision is required", ErrInvalid)
+	}
+	return s.mutate(ctx, actor, projectRef, idemKey, []any{"undo", objectID, expected}, func(tx *sql.Tx, p Project, now string) (string, int, error) {
+		if err := canManage(ctx, tx, actor); err != nil {
+			return "", 0, err
+		}
+		h, err := loadHead(ctx, tx, actor, p.ID, objectID, expected)
+		if err != nil {
+			return "", 0, err
+		}
+		rev, err := undoTx(ctx, tx, actor, objectID, h.current, now)
+		return objectID, rev, err
+	})
+}
+
+// undoTx adds a revision that copies the one before current, or removes the object if there is none.
+func undoTx(ctx context.Context, tx *sql.Tx, actor Principal, objectID string, current int, now string) (int, error) {
+	if current == 1 {
+		return copyRevision(ctx, tx, actor, objectID, current, 1, "undo", 1, true, now)
+	}
+	var removed bool
+	if err := tx.QueryRowContext(ctx, `SELECT removed FROM revisions WHERE object_id = ? AND revision = ?`, objectID, current-1).Scan(&removed); err != nil {
+		return 0, err
+	}
+	return copyRevision(ctx, tx, actor, objectID, current, current-1, "undo", current, removed, now)
+}
+
+// copyRevision makes a copy of revision src the current one, after current.
+func copyRevision(ctx context.Context, tx *sql.Tx, actor Principal, objectID string, current, src int, action string, undoes any, removed bool, now string) (int, error) {
+	rev := current + 1
+	if _, err := tx.ExecContext(ctx, `INSERT INTO revisions
+		(object_id, revision, action, undoes, removed, title, body, fields, author_id, created_at)
+		SELECT object_id, ?, ?, ?, ?, title, body, fields, ?, ? FROM revisions WHERE object_id = ? AND revision = ?`,
+		rev, action, undoes, removed, actor.ID, now, objectID, src); err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO refs (object_id, revision, position, target_id, target_revision, section)
+		SELECT object_id, ?, position, target_id, target_revision, section FROM refs WHERE object_id = ? AND revision = ?`,
+		rev, objectID, src); err != nil {
+		return 0, err
+	}
+	return rev, setCurrent(ctx, tx, objectID, rev)
+}
+
+// DeleteObject moves an object to the trash: a new revision with the same content removes it
+// from current reads. Restore, or undoing that revision, brings it back, until PurgeExpired
+// deletes it for good. For the owner or a client with full access.
+func (s *Service) DeleteObject(ctx context.Context, actor Principal, projectRef, objectID, idemKey string, expected int) (Object, error) {
+	if err := canManage(ctx, s.db.Read, actor); err != nil {
+		return Object{}, err
+	}
+	if expected < 1 {
+		return Object{}, fmt.Errorf("%w: expected_revision is required", ErrInvalid)
+	}
+	return s.mutate(ctx, actor, projectRef, idemKey, []any{"delete", objectID, expected}, func(tx *sql.Tx, p Project, now string) (string, int, error) {
+		if err := canManage(ctx, tx, actor); err != nil {
+			return "", 0, err
+		}
+		h, err := loadHead(ctx, tx, actor, p.ID, objectID, expected)
+		if err != nil {
+			return "", 0, err
+		}
+		if h.removed {
+			return "", 0, &ConflictError{h.current, "the object is already in the trash"}
+		}
+		// An update that removes: the only one, as saving text never does.
+		rev, err := copyRevision(ctx, tx, actor, objectID, h.current, h.current, "update", nil, true, now)
+		return objectID, rev, err
+	})
+}
+
+// mutate runs fn in a write transaction after checking project access in that same
+// transaction, records idemKey with the result, and returns the written revision.
+func (s *Service) mutate(ctx context.Context, actor Principal, projectRef, idemKey string, request any,
+	fn func(*sql.Tx, Project, string) (string, int, error)) (Object, error) {
+	if err := validIdemKey(idemKey); err != nil {
+		return Object{}, err
+	}
+	var id, projectID string
+	var rev int
+	replay := false
+	err := s.db.Write(ctx, func(tx *sql.Tx) error {
+		p, err := resolveWritable(ctx, tx, actor, projectRef)
+		if err != nil {
+			return err
+		}
+		projectID = p.ID
+		var hash []byte
+		if idemKey != "" {
+			b, err := json.Marshal([]any{p.ID, request})
+			if err != nil {
+				return err
+			}
+			sum := sha256.Sum256(b)
+			hash = sum[:]
+			var stored []byte
+			err = tx.QueryRowContext(ctx, `SELECT request_hash, object_id, revision FROM idempotency WHERE principal_id = ? AND key = ?`,
+				actor.ID, idemKey).Scan(&stored, &id, &rev)
+			if err == nil {
+				if !bytes.Equal(stored, hash) {
+					return fmt.Errorf("%w: idempotency key was already used for a different request", ErrConflict)
+				}
+				replay = true
+				return nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+		now := s.timestamp()
+		if id, rev, err = fn(tx, p, now); err != nil {
+			return err
+		}
+		if err := reindex(ctx, tx, id); err != nil || idemKey == "" {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO idempotency (principal_id, key, request_hash, object_id, revision, created_at)
+			VALUES (?, ?, ?, ?, ?, ?)`, actor.ID, idemKey, hash, id, rev, now)
+		return err
+	})
+	if err != nil {
+		return Object{}, err
+	}
+	if !replay {
+		s.publish(Event{Kind: "objects", ProjectID: projectID, ObjectID: id, Revision: rev})
+	}
+	// The write is committed: a deadline or cancellation must not turn it into a failure.
+	return s.GetObject(context.WithoutCancel(ctx), actor, projectRef, id, rev)
+}
+
+func validIdemKey(key string) error {
+	if len(key) > maxIdemKeySize || strings.IndexFunc(key, func(r rune) bool { return r <= 0x20 || r >= 0x7f }) >= 0 {
+		return fmt.Errorf("%w: idempotency key must be 1-%d printable ASCII characters", ErrInvalid, maxIdemKeySize)
+	}
+	return nil
+}
+
+type head struct {
+	typ     string
+	current int
+	removed bool
+	canvas  bool
+}
+
+// loadHead locks in the current state of a visible object and checks expected against it.
+func loadHead(ctx context.Context, tx *sql.Tx, actor Principal, projectID, objectID string, expected int) (head, error) {
+	var h head
+	var author string
+	err := tx.QueryRowContext(ctx, `SELECT o.type, o.current_revision, r.removed, a.name, json_type(r.fields, '$.canvas') IS NOT NULL
+		FROM objects o JOIN revisions r ON r.object_id = o.id AND r.revision = o.current_revision
+		JOIN principals a ON a.id = r.author_id
+		WHERE o.id = ? AND o.project_id = ? AND `+noteFilter, objectID, projectID, actor.Kind).Scan(&h.typ, &h.current, &h.removed, &author, &h.canvas)
+	if errors.Is(err, sql.ErrNoRows) {
+		return h, ErrNotFound
+	}
+	if err == nil && expected != h.current {
+		err = RevisionConflict(expected, h.current, author)
+	}
+	return h, err
+}
+
+func setCurrent(ctx context.Context, tx *sql.Tx, objectID string, rev int) error {
+	_, err := tx.ExecContext(ctx, `UPDATE objects SET current_revision = ? WHERE id = ?`, rev, objectID)
+	return err
+}
+
+func insertRevision(ctx context.Context, tx *sql.Tx, objectID string, rev int, d Draft, refs []RefInput, authorID, now string) error {
+	action := "update"
+	if rev == 1 {
+		action = "create"
+	}
+	fields, err := json.Marshal(d.Fields)
+	if err != nil {
+		return err
+	}
+	if d.Fields == nil {
+		fields = []byte("{}")
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO revisions (object_id, revision, action, removed, title, body, fields, author_id, created_at)
+		VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)`, objectID, rev, action, strings.TrimSpace(d.Title), d.Body, string(fields), authorID, now); err != nil {
+		return err
+	}
+	for i, r := range refs {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO refs (object_id, revision, position, target_id, target_revision, section)
+			VALUES (?, ?, ?, ?, ?, ?)`, objectID, rev, i, r.ObjectID, r.Revision, r.Section); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// resolveRefs checks that every reference targets an existing, unremoved revision
+// in the same project, and section if given, and pins revision 0 to the current one.
+// Only notes may cite notes, so a shared object never points at private content.
+func resolveRefs(ctx context.Context, tx *sql.Tx, actor Principal, projectID, srcType string, in []RefInput) ([]RefInput, error) {
+	out := make([]RefInput, len(in))
+	for i, r := range in {
+		invalid := func(msg string) error { return fmt.Errorf("%w: reference %d: %s", ErrInvalid, i+1, msg) }
+		var typ, body string
+		var current int
+		var removed, purged bool
+		// What was deleted for good can still be cited exactly as an entry already does, so
+		// that saving one that cites it keeps working.
+		err := tx.QueryRowContext(ctx, `SELECT o.type, o.current_revision, o.purged_at IS NOT NULL FROM objects o
+			WHERE o.id = ?1 AND o.project_id = ?2 AND (o.type <> 'note' OR ?3 = 'owner') AND (o.purged_at IS NULL
+				OR EXISTS (SELECT 1 FROM refs WHERE target_id = ?1 AND target_revision = ?4 AND section = ?5))`,
+			r.ObjectID, projectID, actor.Kind, r.Revision, r.Section).Scan(&typ, &current, &purged)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, invalid("object not found in this project")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if typ == TypeNote && srcType != TypeNote {
+			return nil, invalid("private notes can only be cited by notes")
+		}
+		if purged {
+			out[i] = r
+			continue
+		}
+		if r.Revision == 0 {
+			r.Revision = current
+		}
+		if r.Revision < 1 || r.Revision > current {
+			return nil, invalid(fmt.Sprintf("revision %d does not exist", r.Revision))
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT body, removed FROM revisions WHERE object_id = ? AND revision = ?`,
+			r.ObjectID, r.Revision).Scan(&body, &removed); err != nil {
+			return nil, err
+		}
+		if removed {
+			return nil, invalid(fmt.Sprintf("revision %d is a removal", r.Revision))
+		}
+		if r.Section != "" {
+			if _, ok := section(body, r.Section); !ok {
+				return nil, invalid(fmt.Sprintf("section %q not found in revision %d", r.Section, r.Revision))
+			}
+		}
+		out[i] = r
+	}
+	return out, nil
+}
+
+func validDraft(d Draft) error {
+	allowed, ok := objectFields[d.Type]
+	if !ok {
+		return fmt.Errorf("%w: type must be one of document, note, finding, decision, handoff or skill", ErrInvalid)
+	}
+	if err := validName(strings.TrimSpace(d.Title)); err != nil {
+		return fmt.Errorf("%w: title must be 1-200 characters without control characters", ErrInvalid)
+	}
+	if len(d.Body) > maxObjectBody || !utf8.ValidString(d.Body) {
+		return fmt.Errorf("%w: body must be valid UTF-8 of at most %d bytes", ErrInvalid, maxObjectBody)
+	}
+	for k, v := range d.Fields {
+		if !slices.Contains(allowed, k) {
+			return fmt.Errorf("%w: field %q is not accepted for a %s", ErrInvalid, k, d.Type)
+		}
+		if k == FieldCanvas {
+			if err := validCanvasDraft(d); err != nil {
+				return err
+			}
+			continue
+		}
+		if utf8.RuneCountInString(v) > maxFieldRunes || !utf8.ValidString(v) {
+			return fmt.Errorf("%w: field %q must be valid UTF-8 of at most %d characters", ErrInvalid, k, maxFieldRunes)
+		}
+	}
+	if d.Type == TypeHandoff && strings.TrimSpace(d.Fields["next_action"]) == "" {
+		return fmt.Errorf("%w: a handoff needs a next_action field", ErrInvalid)
+	}
+	if d.Type == TypeSkill {
+		if err := validDescription(d.Fields[FieldDescription]); err != nil {
+			return err
+		}
+	}
+	if len(d.References) > maxReferences {
+		return fmt.Errorf("%w: at most %d references", ErrInvalid, maxReferences)
+	}
+	for i, r := range d.References {
+		if r.ObjectID == "" || len(r.Section) > 200 {
+			return fmt.Errorf("%w: reference %d needs an object_id and a section of at most 200 bytes", ErrInvalid, i+1)
+		}
+	}
+	return nil
+}
+
+// GetObject returns revision rev of an object, or its current revision when rev is 0.
+func (s *Service) GetObject(ctx context.Context, actor Principal, projectRef, objectID string, rev int) (Object, error) {
+	p, err := s.GetProject(ctx, actor, projectRef)
+	if err != nil {
+		return Object{}, err
+	}
+	o := Object{ProjectID: p.ID, References: []Reference{}}
+	var fields, created string
+	err = s.db.Read.QueryRowContext(ctx, `SELECT o.id, o.type, o.current_revision, r.revision, r.removed, r.title, r.body, r.fields,
+			r.created_at, a.id, a.name, a.kind, `+citedBy+`
+		FROM objects o JOIN revisions r ON r.object_id = o.id AND r.revision = CASE WHEN ? = 0 THEN o.current_revision ELSE ? END
+		JOIN principals a ON a.id = r.author_id
+		WHERE o.id = ? AND o.project_id = ? AND `+noteFilter, actor.Kind, rev, rev, objectID, p.ID, actor.Kind).Scan(
+		&o.ID, &o.Type, &o.CurrentRevision, &o.Revision, &o.Removed, &o.Title, &o.Body, &fields,
+		&created, &o.Author.ID, &o.Author.Name, &o.Author.Kind, &o.CitedBy)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Object{}, ErrNotFound
+	}
+	if err != nil {
+		return Object{}, err
+	}
+	if o.CreatedAt, err = parseTime(created); err != nil {
+		return Object{}, err
+	}
+	if err := json.Unmarshal([]byte(fields), &o.Fields); err != nil {
+		return Object{}, err
+	}
+	o.Format = formatOf(o.Fields)
+	rows, err := s.db.Read.QueryContext(ctx, `SELECT f.target_id, t.type, tr.title, f.section, f.target_revision, t.current_revision, cr.removed, t.purged_at IS NOT NULL
+		FROM refs f JOIN objects t ON t.id = f.target_id
+		JOIN revisions tr ON tr.object_id = f.target_id AND tr.revision = f.target_revision
+		JOIN revisions cr ON cr.object_id = t.id AND cr.revision = t.current_revision
+		WHERE f.object_id = ? AND f.revision = ? AND (t.type <> 'note' OR ? = 'owner')
+		ORDER BY f.position`, o.ID, o.Revision, actor.Kind)
+	if err != nil {
+		return Object{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r Reference
+		if err := rows.Scan(&r.ObjectID, &r.Type, &r.Title, &r.Section, &r.CitedRevision, &r.CurrentRevision, &r.Removed, &r.Purged); err != nil {
+			return Object{}, err
+		}
+		r.Outdated = r.CitedRevision < r.CurrentRevision
+		o.References = append(o.References, r)
+	}
+	return o, rows.Err()
+}
+
+// ReadSection returns the content under heading name in revision rev of an object,
+// or in its current revision when rev is 0.
+func (s *Service) ReadSection(ctx context.Context, actor Principal, projectRef, objectID string, rev int, name string) (Section, error) {
+	o, err := s.GetObject(ctx, actor, projectRef, objectID, rev)
+	if err != nil {
+		return Section{}, err
+	}
+	content, ok := section(o.Body, name)
+	if !ok {
+		return Section{}, fmt.Errorf("%w: section %q in revision %d", ErrNotFound, name, o.Revision)
+	}
+	return Section{ObjectID: o.ID, Title: o.Title, Section: name, Revision: o.Revision, CurrentRevision: o.CurrentRevision, Content: content}, nil
+}
+
+const (
+	changeColumns = `SELECT o.id, o.type, r.revision, CASE WHEN r.action = 'update' AND r.removed THEN 'delete' ELSE r.action END, coalesce(r.undoes, 0), r.removed, ` + formatColumn + `, r.title, r.created_at, a.id, a.name, a.kind,
+		CASE WHEN o.type = 'skill' THEN coalesce(json_extract(r.fields, '$.description'), '') ELSE '' END`
+	changeFrom = `
+	FROM objects o JOIN revisions r ON r.object_id = o.id JOIN principals a ON a.id = r.author_id `
+	changeSelect = changeColumns + changeFrom
+	// excerptColumns read a bounded prefix of the body and a handoff's next action, both
+	// empty for a removed revision, so a listing never loads whole bodies.
+	excerptColumns = `, CASE WHEN r.removed THEN '' ELSE substr(r.body, 1, 4000) END,
+		CASE WHEN r.removed OR o.type <> 'handoff' THEN '' ELSE substr(coalesce(json_extract(r.fields, '$.next_action'), ''), 1, 4000) END, ` + citedBy + ` `
+)
+
+// ListObjects returns the current revision of each object in a project, optionally of
+// one type. Removed objects are left out unless includeRemoved is set.
+func (s *Service) ListObjects(ctx context.Context, actor Principal, projectRef, typ string, includeRemoved bool) ([]Change, error) {
+	return s.listObjects(ctx, actor, projectRef, typ, includeRemoved, false)
+}
+
+// ListObjectsWithExcerpts is ListObjects with a short plain-text Excerpt on each entry
+// that is not removed, read in the same single query.
+func (s *Service) ListObjectsWithExcerpts(ctx context.Context, actor Principal, projectRef, typ string, includeRemoved bool) ([]Change, error) {
+	return s.listObjects(ctx, actor, projectRef, typ, includeRemoved, true)
+}
+
+func (s *Service) listObjects(ctx context.Context, actor Principal, projectRef, typ string, includeRemoved, excerpts bool) ([]Change, error) {
+	if _, ok := objectFields[typ]; typ != "" && !ok {
+		return nil, fmt.Errorf("%w: unknown type %q", ErrInvalid, typ)
+	}
+	p, err := s.GetProject(ctx, actor, projectRef)
+	if err != nil {
+		return nil, err
+	}
+	cols, args := changeColumns, []any{p.ID, actor.Kind, typ, typ, includeRemoved}
+	if excerpts {
+		cols, args = cols+excerptColumns, append([]any{actor.Kind}, args...)
+	}
+	return s.scanChanges(ctx, excerpts, cols+changeFrom+`WHERE r.revision = o.current_revision AND o.project_id = ? AND `+noteFilter+`
+		AND (? = '' OR o.type = ?) AND (? OR r.removed = 0) ORDER BY o.id`, args...)
+}
+
+// ListRevisions returns every revision of an object, oldest first.
+func (s *Service) ListRevisions(ctx context.Context, actor Principal, projectRef, objectID string) ([]Change, error) {
+	p, err := s.GetProject(ctx, actor, projectRef)
+	if err != nil {
+		return nil, err
+	}
+	list, err := s.changes(ctx, changeSelect+`WHERE o.id = ? AND o.project_id = ? AND `+noteFilter+` ORDER BY r.revision`,
+		objectID, p.ID, actor.Kind)
+	if err == nil && len(list) == 0 {
+		err = ErrNotFound
+	}
+	return list, err
+}
+
+// RevisionsBefore returns at most limit revisions of an object numbered below before
+// (any revision when before is 0), newest first. Unlike ListRevisions, an empty page
+// of a visible object is not an error.
+func (s *Service) RevisionsBefore(ctx context.Context, actor Principal, projectRef, objectID string, before, limit int) ([]Change, error) {
+	p, err := s.GetProject(ctx, actor, projectRef)
+	if err != nil {
+		return nil, err
+	}
+	var latest int
+	err = s.db.Read.QueryRowContext(ctx, `SELECT o.current_revision FROM objects o WHERE o.id = ? AND o.project_id = ? AND `+noteFilter,
+		objectID, p.ID, actor.Kind).Scan(&latest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	// Keep the revision bound indexable even on deep pages.
+	if before > 0 {
+		latest = min(latest, before-1)
+	}
+	return s.changes(ctx, changeSelect+`WHERE o.id = ? AND o.project_id = ? AND `+noteFilter+` AND r.revision <= ?
+		ORDER BY r.revision DESC LIMIT ?`, objectID, p.ID, actor.Kind, latest, limit)
+}
+
+// History returns every revision in a project, newest first. Owner only.
+// shortcut: no pagination, add a cursor once projects hold thousands of revisions.
+func (s *Service) History(ctx context.Context, actor Principal, projectRef string) ([]Change, error) {
+	if !actor.IsOwner() {
+		return nil, ErrForbidden
+	}
+	p, err := s.GetProject(ctx, actor, projectRef)
+	if err != nil {
+		return nil, err
+	}
+	return s.changes(ctx, changeSelect+`WHERE o.project_id = ? AND o.purged_at IS NULL ORDER BY r.created_at DESC, o.id DESC, r.revision DESC`, p.ID)
+}
+
+func (s *Service) changes(ctx context.Context, query string, args ...any) ([]Change, error) {
+	return s.scanChanges(ctx, false, query, args...)
+}
+
+// scanChanges reads rows of changeColumns, followed by excerptColumns when excerpts is set.
+func (s *Service) scanChanges(ctx context.Context, excerpts bool, query string, args ...any) ([]Change, error) {
+	rows, err := s.db.Read.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []Change{}
+	for rows.Next() {
+		var c Change
+		var created, body, next string
+		dest := []any{&c.ObjectID, &c.Type, &c.Revision, &c.Action, &c.Undoes, &c.Removed, &c.Format, &c.Title, &created,
+			&c.Author.ID, &c.Author.Name, &c.Author.Kind, &c.Description}
+		if excerpts {
+			dest = append(dest, &body, &next, &c.CitedBy)
+		}
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		if excerpts {
+			c.Excerpt = plainExcerpt(body, excerptRunes)
+			if c.Description != "" && !c.Removed {
+				c.Excerpt = plainExcerpt(c.Description, excerptRunes)
+			}
+			if c.Excerpt == "" && next != "" {
+				c.Excerpt, _ = clip(strings.Join(strings.Fields(next), " "), excerptRunes)
+			}
+		}
+		if c.CreatedAt, err = parseTime(created); err != nil {
+			return nil, err
+		}
+		list = append(list, c)
+	}
+	return list, rows.Err()
+}
+
+// section returns the content under the first ATX heading whose text is name, up to
+// the next heading of the same or a higher level. Lines inside code fences are content.
+func section(body, name string) (string, bool) {
+	var out []string
+	level, fence := 0, ""
+	for _, line := range strings.Split(body, "\n") {
+		t := strings.TrimSpace(line)
+		switch {
+		case fence != "":
+			if strings.HasPrefix(t, fence) {
+				fence = ""
+			}
+		case strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~"):
+			fence = t[:3]
+		default:
+			if l, text := heading(t); l > 0 {
+				if level > 0 && l <= level {
+					return strings.TrimSpace(strings.Join(out, "\n")), true
+				}
+				if level == 0 && text == name {
+					level = l
+					continue
+				}
+			}
+		}
+		if level > 0 {
+			out = append(out, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(out, "\n")), level > 0
+}
+
+// heading returns the level and text of an ATX heading line, or 0.
+func heading(t string) (int, string) {
+	l := 0
+	for l < len(t) && t[l] == '#' {
+		l++
+	}
+	if l == 0 || l > 6 || l < len(t) && t[l] != ' ' && t[l] != '\t' {
+		return 0, ""
+	}
+	text := strings.TrimSpace(t[l:])
+	if closed := strings.TrimRight(text, "#"); closed == "" || strings.HasSuffix(closed, " ") || strings.HasSuffix(closed, "\t") {
+		text = strings.TrimSpace(closed)
+	}
+	return l, text
+}

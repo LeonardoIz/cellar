@@ -1,0 +1,14 @@
+# Cellar runs as the unprivileged app user (1000) with no capabilities.
+# ct creates /data as root, hands it to app and restarts the server if it crashes.
+exec: [cellar, serve]
+user: app
+caps: []
+no_new_privs: true
+dirs:
+  - {path: /data, mode: "0700"}
+ready: {http: "http://127.0.0.1:8080/health", timeout: 30s}
+live: {http: "http://127.0.0.1:8080/health", interval: 30s}
+restart: on-failure
+restart_limit: 5/1m
+critical: true
+stop_timeout: 10s

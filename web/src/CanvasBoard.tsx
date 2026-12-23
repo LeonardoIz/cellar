@@ -1,0 +1,857 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { p, type Api, type Artifact, type ArtifactPreview, type Change } from "./api";
+import * as M from "./canvasModel";
+import type { El } from "./canvasModel";
+import { Loaded, message, TypeTag, useLoad } from "./ui";
+
+// What a card shows about the entry it cites. Unknown when the server did not resolve it (no access, not saved yet).
+export type CardInfo = { title: string; type: string; current_revision: number; removed?: boolean };
+
+type Props = {
+  api: Api;
+  projectId: string;
+  title: string; // names exports and the canvas region
+  elements: El[];
+  cardInfo: (e: El) => CardInfo | undefined;
+  readOnly?: boolean;
+  onChange?: (els: El[], merge?: string) => void; // merge: consecutive changes with the same key are one undo step
+  history?: { undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean };
+  picking?: { selfId: string; canvasType: string; onCardInfo: (objectId: string, info: CardInfo) => void };
+};
+
+type View = { x: number; y: number; zoom: number };
+type Drag =
+  | { kind: "pan"; sx: number; sy: number; vx: number; vy: number }
+  | { kind: "move"; sx: number; sy: number; origin: El[]; ids: Set<string>; key: string; moved: boolean }
+  | { kind: "resize"; sx: number; sy: number; origin: El[]; id: string; b: M.Box; key: string }
+  | { kind: "pinch"; dist: number; mid: { x: number; y: number }; view: View };
+
+const ZOOM = { min: 0.1, max: 4 };
+export const RASTER = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+export const MAX_PREVIEW = 4 * 1024 * 1024;
+const TEXT_KINDS = ["text", "sticky", "shape"];
+
+export const MAGIC: Record<string, (b: string) => boolean> = {
+  "image/png": (b) => b.startsWith("\x89PNG\r\n\x1a\n"),
+  "image/jpeg": (b) => b.startsWith("\xff\xd8\xff"),
+  "image/gif": (b) => b.startsWith("GIF87a") || b.startsWith("GIF89a"),
+  "image/webp": (b) => b.startsWith("RIFF") && b.slice(8, 12) === "WEBP",
+};
+
+// A data URL for a raster image whose server-detected type, base64 and leading bytes all agree; null otherwise.
+export function verifiedRaster(x: ArtifactPreview): string | null {
+  if (x.kind !== "image" || !RASTER.includes(x.media_type) || !/^[A-Za-z0-9+/]*={0,2}$/.test(x.data) || x.data.length % 4) return null;
+  let head: string;
+  try {
+    head = atob(x.data.slice(0, 16));
+  } catch {
+    return null;
+  }
+  return MAGIC[x.media_type](head) ? `data:${x.media_type};base64,${x.data}` : null;
+}
+
+// Image bytes come only from /content, as base64 the browser never renders as a page. Only raster types detected from
+// the bytes are placed: SVG and anything else is refused. Cached per session, so a sign-out drops them.
+const images = new WeakMap<Api, Map<string, Promise<string>>>();
+export function rasterImage(api: Api, projectId: string, artifactId: string, revision?: number): Promise<string> {
+  let cache = images.get(api);
+  if (!cache) images.set(api, (cache = new Map()));
+  const key = `${projectId}\n${artifactId}\n${revision ?? 0}`;
+  let got = cache.get(key);
+  if (!got) {
+    got = api<ArtifactPreview>(p(projectId, `/artifacts/${encodeURIComponent(artifactId)}/content${revision ? `?revision=${revision}` : ""}`)).then((x) => {
+      const url = verifiedRaster(x);
+      if (!url) throw new Error("Only PNG, JPEG, GIF and WebP images can be placed on a canvas.");
+      return url;
+    });
+    const c = cache;
+    got.catch(() => c.delete(key)); // a failure can be retried
+    cache.set(key, got);
+  }
+  return got;
+}
+
+const ICON: Record<string, ReactNode> = {
+  undo: <path d="M5 3.5 2 6.5l3 3M2.5 6.5H10a3.5 3.5 0 0 1 0 7H7" />,
+  redo: <path d="m11 3.5 3 3-3 3M13.5 6.5H6a3.5 3.5 0 0 0 0 7h3" />,
+  text: <path d="M3 4.5V3h10v1.5M8 3v10M6 13h4" />,
+  sticky: <path d="M3 3h10v6l-4 4H3ZM13 9H9v4" />,
+  shape: <><rect x="2" y="2.5" width="7" height="7" rx="1" /><circle cx="10.5" cy="10.5" r="3.5" /></>,
+  card: <><rect x="2" y="3.5" width="12" height="9" rx="1.5" /><path d="M4.5 6.5h7M4.5 9h4" /></>,
+  image: <><rect x="2" y="3" width="12" height="10" rx="1.5" /><circle cx="6" cy="6.5" r="1.2" /><path d="m2.5 12 3.5-3.5 2.5 2.5 2-2 3 3" /></>,
+  group: <><rect x="1.5" y="1.5" width="13" height="13" rx="2" strokeDasharray="2 2" /><rect x="4" y="4" width="4" height="4" /><rect x="8.5" y="8.5" width="3.5" height="3.5" /></>,
+  ungroup: <><rect x="2" y="2" width="5" height="5" /><rect x="9" y="9" width="5" height="5" /></>,
+  connect: <><circle cx="3.5" cy="12.5" r="1.5" /><path d="M5 11 12.5 3.5M8.5 3.5h4v4" /></>,
+  delete: <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 9h5.6l.7-9" />,
+  zoomOut: <><circle cx="7" cy="7" r="5" /><path d="m11 11 3 3M5 7h4" /></>,
+  zoomIn: <><circle cx="7" cy="7" r="5" /><path d="m11 11 3 3M5 7h4M7 5v4" /></>,
+  fit: <><path d="M2 5V2h3M11 2h3v3M14 11v3h-3M5 14H2v-3" /><rect x="5.5" y="5.5" width="5" height="5" /></>,
+  full: <path d="M2 6V2h4M2 2l4 4M14 6V2h-4M14 2l-4 4M2 10v4h4M2 14l4-4M14 10v4h-4M14 14l-4-4" />,
+  exitFull: <path d="M6 2v4H2m4 0L2 2M10 2v4h4m-4 0 4-4M6 14v-4H2m4 0-4 4M10 14v-4h4m-4 0 4 4" />,
+  export: <path d="M8 2v8M4.5 6.5 8 10l3.5-3.5M3 13h10" />,
+};
+
+function Tool({ icon, label, onClick, disabled, pressed, shortcut }: { icon: string; label: string; onClick: () => void; disabled?: boolean; pressed?: boolean; shortcut?: string }) {
+  return (
+    <button type="button" className="tool" aria-label={label} title={shortcut ? `${label} (${shortcut})` : label} onClick={onClick} disabled={disabled} aria-pressed={pressed}>
+      <svg className="icon" aria-hidden="true" viewBox="0 0 16 16">{ICON[icon]}</svg>
+    </button>
+  );
+}
+
+// Light-theme values for the theme classes, so an exported SVG or PNG reads the same anywhere.
+const EXPORT_CSS =
+  ".cv-ink{fill:#1c1917}.cv-muted{fill:#78716c}.cv-surface{fill:#ffffff}.cv-line{stroke:#918b86}.cv-arrow{stroke:#78716c;fill:none}.cv-head{fill:#78716c}.cv-label{fill:#ffffff}text{font-family:ui-sans-serif,system-ui,sans-serif}";
+
+export function exportSvg(svg: SVGSVGElement, els: El[]) {
+  const b = M.bounds(els) ?? { x: 0, y: 0, w: 200, h: 120 };
+  const pad = 40;
+  const [x, y, w, h] = [b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2];
+  const out = svg.cloneNode(true) as SVGSVGElement;
+  out.querySelectorAll(".cv-ui").forEach((n) => n.remove());
+  out.querySelector(".cv-scene")?.removeAttribute("transform");
+  for (const a of ["class", "role", "tabindex", "aria-label", "aria-roledescription", "aria-describedby", "style"]) out.removeAttribute(a);
+  out.querySelectorAll("[data-id]").forEach((n) => ["tabindex", "role", "aria-pressed", "aria-label", "data-id"].forEach((a) => n.removeAttribute(a)));
+  out.setAttribute("viewBox", `${x} ${y} ${w} ${h}`);
+  out.setAttribute("width", String(Math.round(w)));
+  out.setAttribute("height", String(Math.round(h)));
+  const ns = "http://www.w3.org/2000/svg";
+  const style = document.createElementNS(ns, "style");
+  style.textContent = EXPORT_CSS;
+  const bg = document.createElementNS(ns, "rect");
+  Object.entries({ x, y, width: w, height: h, fill: "#fafaf9" }).forEach(([k, v]) => bg.setAttribute(k, String(v)));
+  out.prepend(style, bg);
+  return { text: new XMLSerializer().serializeToString(out), w, h };
+}
+
+function download(blob: Blob, name: string) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+async function png(svg: string, w: number, h: number): Promise<Blob> {
+  const img = new Image();
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  await img.decode();
+  const scale = Math.min(2, 8192 / Math.max(w, h));
+  const c = document.createElement("canvas");
+  c.width = Math.round(w * scale);
+  c.height = Math.round(h * scale);
+  c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+  return new Promise((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error("The browser could not encode the PNG."))), "image/png"));
+}
+
+function Lines({ text, b, size, pad, center, className, fill, weight }: { text: string; b: M.Box; size: number; pad: number; center?: boolean; className?: string; fill?: string; weight?: number }) {
+  const lh = size * 1.35;
+  const lines = M.wrapLines(text, b.w - pad * 2, size, Math.floor((b.h - pad * 2) / lh));
+  if (!lines.length) return null;
+  const top = center ? b.y + b.h / 2 - (lines.length * lh) / 2 : b.y + pad;
+  return (
+    <text className={className} fill={fill} fontSize={size} fontWeight={weight} textAnchor={center ? "middle" : "start"}>
+      {lines.map((l, i) => (
+        <tspan key={i} x={center ? b.x + b.w / 2 : b.x + pad} y={top + i * lh + size * 0.95}>{l}</tspan>
+      ))}
+    </text>
+  );
+}
+
+function ImageBody({ api, projectId, e, b }: { api: Api; projectId: string; e: El; b: M.Box }) {
+  const [s, setS] = useState<{ src?: string; error?: string }>({});
+  useEffect(() => {
+    let live = true;
+    setS({});
+    rasterImage(api, projectId, e.artifact_id!, e.revision).then((src) => live && setS({ src }), (err) => live && setS({ error: message(err) }));
+    return () => void (live = false);
+  }, [api, projectId, e.artifact_id, e.revision]);
+  if (s.src) return <image href={s.src} x={b.x} y={b.y} width={b.w} height={b.h} preserveAspectRatio="xMidYMid meet" />;
+  return (
+    <>
+      <rect x={b.x} y={b.y} width={b.w} height={b.h} rx={6} className="cv-surface cv-line" strokeDasharray="4 4" />
+      <Lines text={s.error ? `Image unavailable. ${e.text ?? ""}` : "Loading image…"} b={b} size={13} pad={12} center className="cv-muted" />
+    </>
+  );
+}
+
+const TYPE_NAME: Record<string, string> = { document: "Note", note: "Private note", finding: "Finding", decision: "Decision", handoff: "Context", skill: "Skill" };
+
+function describeEl(e: El, byId: Map<string, El>, info?: CardInfo) {
+  const short = (t?: string) => (t ? `: ${t.length > 80 ? `${t.slice(0, 80)}…` : t}` : "");
+  if (e.kind === "card") return `Card: ${info?.title ?? "unavailable entry"}`;
+  if (e.kind === "arrow") {
+    const end = (id?: string) => { const x = id ? byId.get(id) : undefined; return x ? `${M.NAME[x.kind].toLowerCase()}${x.text ? ` “${x.text.slice(0, 30)}”` : ""}` : "?"; };
+    return `Connector from ${end(e.from)} to ${end(e.to)}${short(e.text)}`;
+  }
+  return `${M.NAME[e.kind]}${short(e.text)}`;
+}
+
+function Item({ e, byId, info, api, projectId, head }: { e: El; byId: Map<string, El>; info?: CardInfo; api: Api; projectId: string; head: string }) {
+  const b = M.box(e);
+  const pal = e.color && M.PALETTE[e.color];
+  switch (e.kind) {
+    case "arrow": {
+      const from = e.from ? byId.get(e.from) : undefined;
+      const to = e.to ? byId.get(e.to) : undefined;
+      if (!from || !to) return null;
+      const pt = M.arrowPoints(M.box(from), M.box(to));
+      const mx = (pt.x1 + pt.x2) / 2;
+      const my = (pt.y1 + pt.y2) / 2;
+      return (
+        <>
+          <line {...pt} stroke="transparent" strokeWidth={16} />
+          <line {...pt} className={pal ? undefined : "cv-arrow"} stroke={pal?.stroke} strokeWidth={2} markerEnd={`url(#${head})`} fill="none" />
+          {e.text && (
+            <>
+              <rect x={mx - Math.min(e.text.length, 30) * 3.6 - 6} y={my - 11} width={Math.min(e.text.length, 30) * 7.2 + 12} height={22} rx={4} className="cv-surface cv-label" />
+              <text x={mx} y={my + 4.5} fontSize={13} textAnchor="middle" className="cv-ink">{e.text.length > 30 ? `${e.text.slice(0, 29)}…` : e.text}</text>
+            </>
+          )}
+        </>
+      );
+    }
+    case "group":
+      return (
+        <>
+          <rect x={b.x} y={b.y} width={b.w} height={b.h} rx={12} fill={pal ? pal.fill : "transparent"} fillOpacity={pal ? 0.45 : undefined} stroke={pal?.stroke} className={pal ? undefined : "cv-line"} strokeDasharray="6 5" strokeWidth={1.5} />
+          <Lines text={e.text ?? ""} b={{ ...b, h: 34 }} size={13} pad={12} weight={600} className="cv-muted" />
+        </>
+      );
+    case "sticky":
+      return (
+        <>
+          <rect x={b.x} y={b.y} width={b.w} height={b.h} rx={4} fill={(pal ?? M.PALETTE.yellow).fill} stroke={(pal ?? M.PALETTE.yellow).stroke} strokeOpacity={0.35} />
+          <Lines text={e.text ?? ""} b={b} size={16} pad={14} fill={M.PAPER_INK} />
+        </>
+      );
+    case "shape": {
+      const fill = pal?.fill;
+      const common = { fill, stroke: pal?.stroke, strokeWidth: 1.5, className: pal ? undefined : "cv-surface cv-line" };
+      const shape =
+        e.shape === "ellipse" ? <ellipse cx={b.x + b.w / 2} cy={b.y + b.h / 2} rx={b.w / 2} ry={b.h / 2} {...common} />
+        : e.shape === "diamond" ? <polygon points={`${b.x + b.w / 2},${b.y} ${b.x + b.w},${b.y + b.h / 2} ${b.x + b.w / 2},${b.y + b.h} ${b.x},${b.y + b.h / 2}`} {...common} />
+        : <rect x={b.x} y={b.y} width={b.w} height={b.h} rx={8} {...common} />;
+      const inner = e.shape === "rectangle" || !e.shape ? b : { x: b.x + b.w / 6, y: b.y + b.h / 6, w: (b.w * 2) / 3, h: (b.h * 2) / 3 };
+      return (
+        <>
+          {shape}
+          <Lines text={e.text ?? ""} b={inner} size={15} pad={10} center fill={pal ? M.PAPER_INK : undefined} className={pal ? undefined : "cv-ink"} />
+        </>
+      );
+    }
+    case "text":
+      return (
+        <>
+          <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="transparent" />
+          <Lines text={e.text ?? ""} b={b} size={18} pad={4} fill={pal?.stroke} className={pal ? undefined : "cv-ink"} weight={500} />
+        </>
+      );
+    case "image":
+      return <ImageBody api={api} projectId={projectId} e={e} b={b} />;
+    case "card": {
+      const outdated = info && info.current_revision > (e.revision ?? 0);
+      const meta = info
+        ? [`${TYPE_NAME[info.type] ?? info.type} r${e.revision ?? info.current_revision}`, e.section && `§ ${e.section}`, info.removed ? "Removed" : outdated && `Newer r${info.current_revision}`].filter(Boolean).join(", ")
+        : "Not available";
+      return (
+        <>
+          <rect x={b.x} y={b.y} width={b.w} height={b.h} rx={8} className="cv-surface cv-line" strokeWidth={1} />
+          {pal && <rect x={b.x} y={b.y} width={5} height={b.h} rx={2} fill={pal.stroke} />}
+          <Lines text={info?.title ?? "Unavailable entry"} b={{ ...b, h: Math.min(b.h, 66) }} size={15} pad={14} weight={600} className="cv-ink" />
+          <Lines text={meta} b={{ x: b.x, y: b.y + Math.min(b.h, 66) - 16, w: b.w, h: 48 }} size={12} pad={14} className="cv-muted" />
+          {e.text && b.h > 100 && <Lines text={e.text} b={{ x: b.x, y: b.y + 84, w: b.w, h: b.h - 84 }} size={13} pad={14} className="cv-ink" />}
+        </>
+      );
+    }
+  }
+}
+
+// The visual board: an SVG scene with pan, zoom, selection, moves and resizes by pointer, touch and keyboard.
+// It never renders HTML from the content: every string becomes an SVG text node.
+export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnly, onChange, history, picking }: Props) {
+  const uid = useId().replace(/:/g, "");
+  const head = `cv-head-${uid}`;
+  const svg = useRef<SVGSVGElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<View>({ x: 0, y: 0, zoom: 1 });
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const [sel, setSel] = useState<string[]>([]);
+  const [multi, setMulti] = useState(false); // Shift+Space started a keyboard multi-selection: focus no longer replaces it
+  const [connecting, setConnecting] = useState<string | null>(null);
+  const [full, setFull] = useState(false);
+  const [menu, setMenu] = useState<"card" | "image" | "export" | null>(null);
+  const [note, setNote] = useState("");
+  const [editText, setEditText] = useState(0);
+  const textBox = useRef<HTMLTextAreaElement>(null);
+  const drag = useRef<Drag | null>(null);
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const fromPointer = useRef(false);
+  const dragN = useRef(0);
+  const adds = useRef(0);
+  const byId = new Map(elements.map((e) => [e.id, e]));
+  const selected = sel.filter((id) => byId.has(id));
+  const selEls = selected.map((id) => byId.get(id)!);
+  const editable = !readOnly && !!onChange;
+  const change = (els: El[], merge?: string) => onChange?.(els, merge);
+
+  const stageSize = () => {
+    const r = stage.current?.getBoundingClientRect();
+    return { w: r?.width || 800, h: r?.height || 500 };
+  };
+  function fit() {
+    const { w, h } = stageSize();
+    const b = M.bounds(elements);
+    if (!b) return setView({ x: w / 2, y: h / 2, zoom: 1 });
+    const zoom = Math.min(1.5, Math.max(ZOOM.min, Math.min((w - 80) / b.w, (h - 80) / b.h)));
+    setView({ zoom, x: w / 2 - (b.x + b.w / 2) * zoom, y: h / 2 - (b.y + b.h / 2) * zoom });
+  }
+  function zoomBy(f: number, at?: { x: number; y: number }) {
+    const { w, h } = stageSize();
+    const c = at ?? { x: w / 2, y: h / 2 };
+    setView((v) => {
+      const zoom = Math.min(ZOOM.max, Math.max(ZOOM.min, v.zoom * f));
+      return { zoom, x: c.x - (c.x - v.x) * (zoom / v.zoom), y: c.y - (c.y - v.y) * (zoom / v.zoom) };
+    });
+  }
+  useLayoutEffect(fit, []); // only the first content is fitted: later changes keep the owner's view
+
+  // Ctrl or Cmd with the wheel (and trackpad pinch) zooms at the pointer; the plain wheel pans.
+  useEffect(() => {
+    const el = svg.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      if (e.ctrlKey || e.metaKey) zoomBy(Math.exp(-e.deltaY / 300), { x: e.clientX - r.left, y: e.clientY - r.top });
+      else setView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, []);
+
+  useEffect(() => {
+    if (editText) textBox.current?.focus();
+  }, [editText]);
+
+  function center() {
+    const { w, h } = stageSize();
+    const n = adds.current++ % 6;
+    return { x: (w / 2 - view.x) / view.zoom + n * 24, y: (h / 2 - view.y) / view.zoom + n * 24 };
+  }
+  function add(el: El) {
+    if (elements.length >= M.LIMITS.elements) return setNote(`A canvas holds at most ${M.LIMITS.elements} elements.`);
+    change([...elements, el]);
+    setSel([el.id]);
+    setMenu(null);
+    setNote(`Added a ${M.NAME[el.kind].toLowerCase()}.`);
+    if (TEXT_KINDS.includes(el.kind)) setEditText((n) => n + 1);
+  }
+  const addKind = (kind: "text" | "sticky" | "shape") => {
+    const c = center();
+    add(M.make(kind, c.x, c.y, kind === "text" ? { text: "Text" } : {}));
+  };
+  function del() {
+    if (!selected.length) return;
+    change(M.remove(elements, selected));
+    setNote(selected.length === 1 ? "Deleted 1 element." : `Deleted ${selected.length} elements.`);
+    setSel([]);
+    svg.current?.focus();
+  }
+  function doGroup() {
+    const r = M.group(elements, selected);
+    if (!r) return;
+    change(r.elements);
+    setSel([r.id]);
+    setNote("Grouped. Moving the group moves its members.");
+  }
+  function ungroup() {
+    const groups = selEls.filter((e) => e.kind === "group").map((e) => e.id);
+    if (!groups.length) return;
+    change(M.remove(elements, groups));
+    setSel(elements.filter((e) => e.parent && groups.includes(e.parent)).map((e) => e.id));
+  }
+  function finishConnect(from: string, to: string) {
+    const r = M.connect(elements, from, to);
+    setConnecting(null);
+    if (!r) return setNote("A connector joins two different elements that are not connectors.");
+    change(r.elements);
+    setSel([r.id]);
+    setNote("Connected.");
+  }
+  function startConnect() {
+    const ends = selEls.filter((e) => e.kind !== "arrow");
+    if (ends.length === 2) return finishConnect(ends[0].id, ends[1].id);
+    if (ends.length === 1) {
+      setConnecting(ends[0].id);
+      setNote("Choose the element to connect to. Escape cancels.");
+    }
+  }
+  const patch = (ids: string[], p: Partial<El>, merge?: string) => change(elements.map((e) => (ids.includes(e.id) ? { ...e, ...p } : e)), merge);
+
+  async function exportAs(kind: "png" | "svg" | "json") {
+    setMenu(null);
+    const name = M.slug(title);
+    try {
+      if (kind === "json") {
+        const doc = { version: 1, elements: elements.map(M.clean) };
+        return download(new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" }), `${name}.json`);
+      }
+      const out = exportSvg(svg.current!, elements);
+      if (kind === "svg") return download(new Blob([out.text], { type: "image/svg+xml" }), `${name}.svg`);
+      download(await png(out.text, out.w, out.h), `${name}.png`);
+    } catch (err) {
+      setNote(`Export failed: ${message(err)}`);
+    }
+  }
+
+  // Pointer: drag the background to pan, an element to move the selection, a handle to resize; two fingers pinch.
+  function local(x: number, y: number) {
+    const r = svg.current!.getBoundingClientRect();
+    return { x: x - r.left, y: y - r.top };
+  }
+  function down(e: PointerEvent<SVGSVGElement>) {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    try {
+      svg.current?.setPointerCapture(e.pointerId); // keeps a drag going outside the board
+    } catch {
+      // a synthetic or already released pointer cannot be captured; the drag still works inside the board
+    }
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.current.size === 2) {
+      const [a, b] = [...pointers.current.values()];
+      drag.current = { kind: "pinch", dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, mid: local((a.x + b.x) / 2, (a.y + b.y) / 2), view };
+      return;
+    }
+    const t = e.target as Element;
+    const handle = t.closest?.("[data-handle]")?.getAttribute("data-handle");
+    const id = t.closest?.("[data-id]")?.getAttribute("data-id");
+    if (editable && handle && byId.has(handle)) {
+      drag.current = { kind: "resize", sx: e.clientX, sy: e.clientY, origin: elements, id: handle, b: M.box(byId.get(handle)!), key: `drag-${++dragN.current}` };
+      return;
+    }
+    if (editable && id) {
+      fromPointer.current = true;
+      if (connecting) return finishConnect(connecting, id);
+      let next = selected;
+      if (e.shiftKey || e.metaKey || e.ctrlKey) next = selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id];
+      else if (!selected.includes(id)) next = [id];
+      setSel(next);
+      setMulti(false);
+      drag.current = { kind: "move", sx: e.clientX, sy: e.clientY, origin: elements, ids: new Set(next.includes(id) ? next : []), key: `drag-${++dragN.current}`, moved: false };
+      return;
+    }
+    if (!e.shiftKey) setSel([]);
+    setMulti(false);
+    drag.current = { kind: "pan", sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
+  }
+  function move(e: PointerEvent<SVGSVGElement>) {
+    if (!pointers.current.has(e.pointerId)) return;
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const d = drag.current;
+    if (!d) return;
+    if (d.kind === "pinch") {
+      const [a, b] = [...pointers.current.values()];
+      if (!b) return;
+      const zoom = Math.min(ZOOM.max, Math.max(ZOOM.min, (d.view.zoom * Math.hypot(a.x - b.x, a.y - b.y)) / d.dist));
+      const mid = local((a.x + b.x) / 2, (a.y + b.y) / 2);
+      setView({ zoom, x: mid.x - (d.mid.x - d.view.x) * (zoom / d.view.zoom), y: mid.y - (d.mid.y - d.view.y) * (zoom / d.view.zoom) });
+      return;
+    }
+    const dx = e.clientX - d.sx;
+    const dy = e.clientY - d.sy;
+    const z = viewRef.current.zoom;
+    if (d.kind === "pan") setView((v) => ({ ...v, x: d.vx + dx, y: d.vy + dy }));
+    else if (d.kind === "resize") change(M.resize(d.origin, d.id, d.b.w + dx / z, d.b.h + dy / z), d.key);
+    else if (d.ids.size && (d.moved || Math.hypot(dx, dy) > 3)) {
+      d.moved = true;
+      change(M.translate(d.origin, d.ids, dx / z, dy / z), d.key);
+    }
+  }
+  function up(e: PointerEvent<SVGSVGElement>) {
+    pointers.current.delete(e.pointerId);
+    if (pointers.current.size < 2 && drag.current?.kind === "pinch") drag.current = null;
+    if (!pointers.current.size) drag.current = null;
+    fromPointer.current = false;
+  }
+
+  function focusEl(id: string) {
+    if (fromPointer.current) return void (fromPointer.current = false);
+    if (!editable) return;
+    setSel((s) => (multi || s.includes(id) ? s : [id]));
+  }
+
+  function canvasKey(e: KeyboardEvent<SVGSVGElement>) {
+    const focused = (e.target as Element).closest?.("[data-id]")?.getAttribute("data-id") ?? null;
+    const mod = e.ctrlKey || e.metaKey;
+    const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    let handled = true;
+    if (arrows[e.key]) {
+      const [dx, dy] = arrows[e.key];
+      if (!editable || !selected.length) setView((v) => ({ ...v, x: v.x - dx * 40, y: v.y - dy * 40 }));
+      else {
+        const step = e.shiftKey ? 1 : 10;
+        if (e.altKey) {
+          let els = elements;
+          for (const x of selEls.filter((x) => x.kind !== "arrow")) els = M.resize(els, x.id, M.box(x).w + dx * step, M.box(x).h + dy * step);
+          change(els, "key-resize");
+        } else change(M.translate(elements, new Set(selected), dx * step, dy * step), "key-move");
+      }
+    } else if ((e.key === "+" || e.key === "=") && !mod) zoomBy(1.2);
+    else if (e.key === "-" && !mod) zoomBy(1 / 1.2);
+    else if (e.key === "0" && !mod) fit();
+    else if (!editable) handled = false;
+    else if (e.key === "Delete" || e.key === "Backspace") del();
+    else if (mod && e.key.toLowerCase() === "a") setSel(elements.map((x) => x.id));
+    else if (e.key === "Enter" && focused) {
+      if (connecting) finishConnect(connecting, focused);
+      else setSel((s) => (s.includes(focused) ? s : [focused])), setEditText((n) => n + 1);
+    } else if (e.key === " " && focused) {
+      if (!e.shiftKey) setSel([focused]), setMulti(false);
+      else if (!multi) setMulti(true), setSel((s) => (s.includes(focused) ? s : [...s, focused]));
+      else setSel((s) => (s.includes(focused) ? s.filter((x) => x !== focused) : [...s, focused]));
+    } else handled = false;
+    if (handled) e.preventDefault();
+  }
+
+  function rootKey(e: KeyboardEvent<HTMLDivElement>) {
+    const t = e.target as HTMLElement;
+    const typing = t.matches("input, textarea, select");
+    const mod = e.ctrlKey || e.metaKey;
+    if (e.key === "Escape") {
+      if (typing && t.dataset.for) return (document.querySelector<SVGGElement>(`[data-id="${t.dataset.for}"]`) ?? svg.current)?.focus();
+      if (menu) setMenu(null);
+      else if (connecting) setConnecting(null), setNote("");
+      else if (selected.length && !typing) setSel([]), setMulti(false);
+      else if (full) setFull(false);
+      else return;
+      e.preventDefault();
+      return;
+    }
+    if (typing || !history || !mod) return;
+    const k = e.key.toLowerCase();
+    if (k === "z" && !e.shiftKey) history.undo();
+    else if ((k === "z" && e.shiftKey) || k === "y") history.redo();
+    else return;
+    e.preventDefault();
+  }
+
+  const single = selEls.length === 1 ? selEls[0] : null;
+  const ends = selEls.filter((e) => e.kind !== "arrow");
+  const groups = [...elements.filter((e) => e.kind === "group"), ...elements.filter((e) => e.kind === "arrow"), ...elements.filter((e) => e.kind !== "group" && e.kind !== "arrow")];
+  const pct = `${Math.round(view.zoom * 100)}%`;
+
+  return (
+    <div className={`board${full ? " full" : ""}`} onKeyDown={rootKey}>
+      <div className="board-bar" role="toolbar" aria-label="Canvas tools">
+        {editable && (
+          <>
+            {history && (
+              <>
+                <Tool icon="undo" label="Undo" shortcut="Ctrl+Z" onClick={history.undo} disabled={!history.canUndo} />
+                <Tool icon="redo" label="Redo" shortcut="Ctrl+Shift+Z" onClick={history.redo} disabled={!history.canRedo} />
+                <span className="sep" />
+              </>
+            )}
+            <Tool icon="text" label="Add text" onClick={() => addKind("text")} />
+            <Tool icon="sticky" label="Add sticky note" onClick={() => addKind("sticky")} />
+            <Tool icon="shape" label="Add shape" onClick={() => addKind("shape")} />
+            {picking && <Tool icon="card" label="Add card" onClick={() => setMenu(menu === "card" ? null : "card")} pressed={menu === "card"} />}
+            <Tool icon="image" label="Add image" onClick={() => setMenu(menu === "image" ? null : "image")} pressed={menu === "image"} />
+            <span className="sep" />
+            <Tool icon="group" label="Group" onClick={doGroup} disabled={!selEls.some((e) => e.kind !== "arrow" && e.kind !== "group")} />
+            <Tool icon="ungroup" label="Ungroup" onClick={ungroup} disabled={!selEls.some((e) => e.kind === "group")} />
+            <Tool icon="connect" label="Connect" onClick={startConnect} disabled={ends.length < 1 || ends.length > 2} pressed={!!connecting} />
+            <Tool icon="delete" label="Delete" shortcut="Delete" onClick={del} disabled={!selected.length} />
+            <span className="sep" />
+          </>
+        )}
+        <Tool icon="zoomOut" label="Zoom out" shortcut="-" onClick={() => zoomBy(1 / 1.2)} />
+        <span className="zoom-level" aria-label={`Zoom ${pct}`}>{pct}</span>
+        <Tool icon="zoomIn" label="Zoom in" shortcut="+" onClick={() => zoomBy(1.2)} />
+        <Tool icon="fit" label="Fit to content" shortcut="0" onClick={fit} />
+        <span className="flex" />
+        <Tool icon={full ? "exitFull" : "full"} label={full ? "Exit full screen" : "Full screen"} onClick={() => setFull(!full)} pressed={full} />
+        <Tool icon="export" label="Export" onClick={() => setMenu(menu === "export" ? null : "export")} pressed={menu === "export"} />
+      </div>
+
+      <div className="board-stage" ref={stage} style={{ backgroundSize: `${24 * view.zoom}px ${24 * view.zoom}px`, backgroundPosition: `${view.x}px ${view.y}px` }}>
+        <svg
+          ref={svg}
+          className="board-svg"
+          tabIndex={0}
+          role="group"
+          aria-roledescription="canvas"
+          aria-label={`${title}, ${elements.length === 1 ? "1 element" : `${elements.length} elements`}`}
+          aria-describedby={`${uid}-help`}
+          onPointerDown={down}
+          onPointerMove={move}
+          onPointerUp={up}
+          onPointerCancel={up}
+          onDoubleClick={(e) => {
+            const id = (e.target as Element).closest?.("[data-id]")?.getAttribute("data-id");
+            if (editable && id) setSel([id]), setEditText((n) => n + 1);
+          }}
+          onKeyDown={canvasKey}
+        >
+          <defs className="cv-defs">
+            <marker id={head} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+              <path d="M0 0 10 5 0 10Z" className="cv-head" />
+            </marker>
+          </defs>
+          <g className="cv-scene" transform={`translate(${view.x} ${view.y}) scale(${view.zoom})`}>
+            {groups.map((e) => (
+              <g
+                key={e.id}
+                data-id={e.id}
+                className="cv-el"
+                tabIndex={editable ? 0 : undefined}
+                role={editable ? "button" : undefined}
+                aria-pressed={editable ? selected.includes(e.id) : undefined}
+                aria-label={editable ? describeEl(e, byId, e.kind === "card" ? cardInfo(e) : undefined) : undefined}
+                onFocus={() => focusEl(e.id)}
+              >
+                <Item e={e} byId={byId} info={e.kind === "card" ? cardInfo(e) : undefined} api={api} projectId={projectId} head={head} />
+              </g>
+            ))}
+            {editable &&
+              selEls.map((e) => {
+                if (e.kind === "arrow") {
+                  const a = e.from && byId.get(e.from);
+                  const b = e.to && byId.get(e.to);
+                  return a && b ? <line key={`s-${e.id}`} {...M.arrowPoints(M.box(a), M.box(b))} className="cv-ui cv-sel" strokeWidth={6} strokeOpacity={0.25} /> : null;
+                }
+                const b = M.box(e);
+                const r = 7 / view.zoom;
+                return (
+                  <g key={`s-${e.id}`} className="cv-ui">
+                    <rect x={b.x - 4 / view.zoom} y={b.y - 4 / view.zoom} width={b.w + 8 / view.zoom} height={b.h + 8 / view.zoom} rx={4 / view.zoom} className="cv-sel" />
+                    {single && (
+                      <g data-handle={e.id} className="cv-handle-hit">
+                        <circle cx={b.x + b.w} cy={b.y + b.h} r={r * 2.2} fill="transparent" />
+                        <circle cx={b.x + b.w} cy={b.y + b.h} r={r} className="cv-handle" />
+                      </g>
+                    )}
+                  </g>
+                );
+              })}
+          </g>
+        </svg>
+        <p id={`${uid}-help`} hidden>
+          {editable
+            ? "Tab moves between elements. Arrow keys move the selection, Shift for small steps, Alt resizes. Shift+Space adds the focused element to the selection. Enter edits its text, Delete removes it. Plus, minus and 0 zoom and fit."
+            : "Arrow keys pan. Plus, minus and 0 zoom and fit."}
+        </p>
+
+        {editable && !elements.length && (
+          <div className="board-empty">
+            <div>
+              <h2>Start your canvas</h2>
+              <p className="muted">Add a first element, then drag it anywhere. Everything can be undone until you save.</p>
+              <div className="actions">
+                <button type="button" onClick={() => addKind("sticky")}>Add a sticky note</button>
+                <button type="button" className="secondary" onClick={() => addKind("text")}>Add text</button>
+                <button type="button" className="secondary" onClick={() => addKind("shape")}>Add a shape</button>
+                {picking && <button type="button" className="secondary" onClick={() => setMenu("card")}>Cite an entry</button>}
+                <button type="button" className="secondary" onClick={() => setMenu("image")}>Place an image</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {menu === "export" && (
+          <div className="board-menu end" role="menu" aria-label="Export">
+            <button type="button" role="menuitem" className="quiet" onClick={() => exportAs("png")}>PNG image</button>
+            <button type="button" role="menuitem" className="quiet" onClick={() => exportAs("svg")}>SVG image</button>
+            <button type="button" role="menuitem" className="quiet" onClick={() => exportAs("json")}>JSON data</button>
+          </div>
+        )}
+        {menu === "card" && picking && (
+          <CardPicker
+            api={api}
+            projectId={projectId}
+            selfId={picking.selfId}
+            canvasType={picking.canvasType}
+            onClose={() => setMenu(null)}
+            onPick={(c) => {
+              if (M.citations([...elements, { id: "x", kind: "card", object_id: c.object_id, revision: c.revision }]) > M.LIMITS.cards)
+                return setNote(`Cards may cite at most ${M.LIMITS.cards} distinct revisions.`);
+              picking.onCardInfo(c.object_id, { title: c.title, type: c.type, current_revision: c.revision });
+              const at = center();
+              add(M.make("card", at.x, at.y, { object_id: c.object_id, revision: c.revision }));
+            }}
+          />
+        )}
+        {menu === "image" && (
+          <ImagePicker
+            api={api}
+            projectId={projectId}
+            onClose={() => setMenu(null)}
+            onPick={(a) => {
+              const at = center();
+              add(M.make("image", at.x, at.y, { artifact_id: a.id, revision: a.revision, text: a.filename }));
+            }}
+          />
+        )}
+
+        {editable && selEls.length > 0 && (
+          <Inspector
+            els={selEls}
+            info={single?.kind === "card" ? cardInfo(single) : undefined}
+            textBox={textBox}
+            onPatch={patch}
+            onDelete={del}
+            onUngroup={ungroup}
+          />
+        )}
+        <p className="board-note" role="status">{connecting ? "Choose the element to connect to. Escape cancels." : note}</p>
+      </div>
+    </div>
+  );
+}
+
+const TEXT_LABEL: Record<M.Kind, string> = { text: "Text", sticky: "Text", shape: "Text", group: "Label", image: "Alt text", card: "Caption", arrow: "Label" };
+
+function Inspector({ els, info, textBox, onPatch, onDelete, onUngroup }: {
+  els: El[];
+  info?: CardInfo;
+  textBox: RefObject<HTMLTextAreaElement | null>;
+  onPatch: (ids: string[], p: Partial<El>, merge?: string) => void;
+  onDelete: () => void;
+  onUngroup: () => void;
+}) {
+  const one = els.length === 1 ? els[0] : null;
+  const ids = els.map((e) => e.id);
+  const colorable = els.every((e) => e.kind !== "image");
+  const color = els.every((e) => e.color === els[0].color) ? els[0].color : undefined;
+  return (
+    <aside className="board-inspector" aria-label="Selected element">
+      <h2>{one ? M.NAME[one.kind] : `${els.length} elements`}</h2>
+      {one?.kind === "card" && (
+        <p className="small">
+          {info ? <><strong>{info.title}</strong> <TypeTag type={info.type} /></> : <span className="muted">This entry is not available.</span>}
+          <br />
+          <span className="muted">Pinned to r{one.revision}{one.section ? `, § ${one.section}` : ""}.</span>
+          {info && !info.removed && info.current_revision > (one.revision ?? 0) && (
+            <button type="button" className="link strong" onClick={() => onPatch(ids, { revision: info.current_revision })}> Pin r{info.current_revision}</button>
+          )}
+        </p>
+      )}
+      {one?.kind === "image" && <p className="small muted">Artifact revision r{one.revision}.</p>}
+      {one && (
+        <>
+          <label htmlFor={`txt-${one.id}`}>{TEXT_LABEL[one.kind]}</label>
+          <textarea
+            id={`txt-${one.id}`}
+            ref={textBox}
+            data-for={one.id}
+            rows={one.kind === "text" || one.kind === "sticky" || one.kind === "shape" ? 4 : 2}
+            maxLength={M.LIMITS.text}
+            value={one.text ?? ""}
+            onChange={(e) => onPatch(ids, { text: e.target.value }, `text-${one.id}`)}
+          />
+        </>
+      )}
+      {one?.kind === "shape" && (
+        <>
+          <label htmlFor={`shape-${one.id}`}>Shape</label>
+          <select id={`shape-${one.id}`} value={one.shape ?? "rectangle"} onChange={(e) => onPatch(ids, { shape: e.target.value as M.Shape })}>
+            {M.SHAPES.map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
+          </select>
+        </>
+      )}
+      {colorable && (
+        <fieldset className="swatches">
+          <legend>Color</legend>
+          <button type="button" className="swatch none" aria-label="No color" aria-pressed={!color} onClick={() => onPatch(ids, { color: undefined })} />
+          {M.COLORS.map((c) => (
+            <button key={c} type="button" className="swatch" aria-label={c[0].toUpperCase() + c.slice(1)} aria-pressed={color === c} style={{ background: M.PALETTE[c].fill, borderColor: M.PALETTE[c].stroke }} onClick={() => onPatch(ids, { color: c })} />
+          ))}
+        </fieldset>
+      )}
+      <div className="actions">
+        {one?.kind === "group" && <button type="button" className="secondary small" onClick={onUngroup}>Ungroup</button>}
+        <button type="button" className="secondary small" onClick={onDelete}>Delete</button>
+      </div>
+    </aside>
+  );
+}
+
+// Entries this canvas may cite: never itself, removed entries, or a private note from a shared canvas.
+function CardPicker({ api, projectId, selfId, canvasType, onPick, onClose }: { api: Api; projectId: string; selfId: string; canvasType: string; onPick: (c: Change) => void; onClose: () => void }) {
+  const list = useLoad(() => api<{ objects: Change[] }>(p(projectId, "/objects")).then((r) => r.objects), [api, projectId]);
+  const [q, setQ] = useState("");
+  return (
+    <div className="board-menu" role="dialog" aria-label="Cite an entry">
+      <div className="row spread">
+        <h2>Cite an entry</h2>
+        <button type="button" className="link" onClick={onClose}>Close</button>
+      </div>
+      <input aria-label="Filter entries" placeholder="Filter by title" value={q} autoFocus onChange={(e) => setQ(e.target.value)} />
+      <Loaded state={list} what="entries">
+        {(all) => {
+          const rows = all.filter((c) => !c.removed && c.object_id !== selfId && (canvasType === "note" || c.type !== "note") && c.title.toLowerCase().includes(q.trim().toLowerCase()));
+          return rows.length ? (
+            <ul className="lines picker">
+              {rows.map((c) => (
+                <li key={c.object_id}>
+                  <button type="button" className="quiet" onClick={() => onPick(c)}>
+                    <span className="flex">{c.title}</span>
+                    <TypeTag type={c.type} format={c.format} />
+                    <small className="muted">r{c.revision}</small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted small">No entries to cite.{canvasType !== "note" && " Private notes can only be cited from a private canvas."}</p>
+          );
+        }}
+      </Loaded>
+      <p className="hint">The card pins the current revision. Newer revisions are flagged on the card.</p>
+    </div>
+  );
+}
+
+function ImagePicker({ api, projectId, onPick, onClose }: { api: Api; projectId: string; onPick: (a: Artifact) => void; onClose: () => void }) {
+  const list = useLoad(() => api<{ artifacts: Artifact[] }>(p(projectId, "/artifacts")).then((r) => r.artifacts), [api, projectId]);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  async function choose(a: Artifact) {
+    setBusy(a.id);
+    setError("");
+    try {
+      await rasterImage(api, projectId, a.id, a.revision);
+      onPick(a);
+    } catch (err) {
+      setError(`${a.filename}: ${message(err)}`);
+    } finally {
+      setBusy("");
+    }
+  }
+  return (
+    <div className="board-menu" role="dialog" aria-label="Place an image">
+      <div className="row spread">
+        <h2>Place an image</h2>
+        <button type="button" className="link" onClick={onClose}>Close</button>
+      </div>
+      <Loaded state={list} what="artifacts" empty="This project has no artifacts yet. Upload an image as an artifact first.">
+        {(all) => (
+          <ul className="lines picker">
+            {all.map((a) => (
+              <li key={a.id}>
+                <button type="button" className="quiet" disabled={!!busy || a.size > MAX_PREVIEW} onClick={() => choose(a)}>
+                  <span className="flex">{a.filename}</span>
+                  <small className="muted">{busy === a.id ? "Checking…" : a.size > MAX_PREVIEW ? "Too large" : `r${a.revision}`}</small>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Loaded>
+      {error && <p role="alert" className="error small">{error}</p>}
+      <p className="hint">PNG, JPEG, GIF or WebP up to 4 MiB, checked from the file itself.</p>
+    </div>
+  );
+}

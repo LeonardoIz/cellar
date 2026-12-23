@@ -1,0 +1,5 @@
+/data/
+/web/**/node_modules/
+/internal/webui/build/dist/
+/deploy/.env
+__pycache__/
