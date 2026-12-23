@@ -4,20 +4,29 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
-	_ "modernc.org/sqlite" // pure Go driver with FTS5
+	sqlite "modernc.org/sqlite" // pure Go driver with FTS5
 )
 
 // DB holds one serialized writer connection and a pool of read-only connections.
 type DB struct {
 	Read  *sql.DB
 	write *sql.DB
+	// UpgradedFrom is the schema version that opening migrated from, 0 if it migrated nothing.
+	// The database as it was is in UpgradeCopy.
+	UpgradedFrom int
 }
+
+// UpgradeCopy names the copy of the database, in its directory, that opening makes before
+// it migrates an existing one. Only the last is kept, until RemoveUpgradeCopy.
+const UpgradeCopy = "cellar-before-upgrade.db"
 
 // Open creates dir if needed, opens dir/cellar.db and migrates it to the latest schema.
 func Open(ctx context.Context, dir string) (*DB, error) {
@@ -103,7 +112,11 @@ func openDatabase(ctx context.Context, dir, mode string) (*DB, error) {
 	write.SetMaxOpenConns(1)
 	write.SetConnMaxIdleTime(0)
 	db := &DB{write: write}
-	if err := db.migrate(ctx); err != nil {
+	if err := db.copyBeforeUpgrade(ctx, dir); err != nil {
+		write.Close()
+		return nil, fmt.Errorf("copy the database before upgrading it: %w", err)
+	}
+	if err := db.migrate(ctx, len(migrations)); err != nil {
 		write.Close()
 		return nil, err
 	}
@@ -120,6 +133,11 @@ func openDatabase(ctx context.Context, dir, mode string) (*DB, error) {
 // Unlike Open it never creates the directory or the database, and it refuses a database
 // whose schema differs from this build instead of migrating it.
 func OpenExisting(ctx context.Context, dir string) (*sql.DB, error) {
+	return OpenVersion(ctx, dir, len(migrations))
+}
+
+// OpenVersion is OpenExisting for a database at an earlier schema version.
+func OpenVersion(ctx context.Context, dir string, want int) (*sql.DB, error) {
 	if err := existing(dir); err != nil {
 		return nil, err
 	}
@@ -135,9 +153,12 @@ func OpenExisting(ctx context.Context, dir string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
-	if version != len(migrations) {
+	if version != want {
 		db.Close()
-		return nil, fmt.Errorf("database schema version %d differs from this build (%d); run this build's server once to migrate it", version, len(migrations))
+		if want != len(migrations) {
+			return nil, fmt.Errorf("database schema version %d differs from the expected %d", version, want)
+		}
+		return nil, fmt.Errorf("database schema version %d differs from this build (%d); run this build's server once to migrate it", version, want)
 	}
 	return db, nil
 }
@@ -640,7 +661,125 @@ var migrations = []string{
 var pageKey = strings.TrimSuffix(strings.Repeat(
 	`substr('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', 1 + abs(random() % 62), 1) || `, 12), " || ")
 
-func (db *DB) migrate(ctx context.Context) error {
+// CreateVersion creates an empty database at an earlier schema version in dir, to compare
+// others with.
+func CreateVersion(ctx context.Context, dir string, version int) error {
+	if version < 1 || version > len(migrations) {
+		return fmt.Errorf("unknown schema version %d", version)
+	}
+	write, err := sql.Open("sqlite", "file:"+(&url.URL{Path: filepath.Join(dir, "cellar.db")}).EscapedPath()+"?_txlock=immediate")
+	if err != nil {
+		return err
+	}
+	defer write.Close()
+	return (&DB{write: write}).migrate(ctx, version)
+}
+
+// copyBeforeUpgrade copies a database that migrate is about to change to UpgradeCopy.
+func (db *DB) copyBeforeUpgrade(ctx context.Context, dir string) error {
+	var version int
+	if err := db.write.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		return err
+	}
+	if version == 0 || version >= len(migrations) {
+		return nil
+	}
+	// A crash while copying leaves a partial file.
+	partial, _ := filepath.Glob(filepath.Join(dir, UpgradeCopy+".*"))
+	for _, p := range partial {
+		if err := os.Remove(p); err != nil {
+			return err
+		}
+	}
+	f, err := os.CreateTemp(dir, UpgradeCopy+".*") // 0600
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name()) // fails once renamed
+	defer f.Close()
+	if err := Copy(ctx, db.write, f.Name(), 1024, nil, nil); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := os.Rename(f.Name(), filepath.Join(dir, UpgradeCopy)); err != nil {
+		return err
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	db.UpgradedFrom = version
+	return d.Sync()
+}
+
+// RemoveUpgradeCopy deletes the UpgradeCopy in dir if it was made before cutoff, as it still
+// holds what has been deleted for good since.
+func RemoveUpgradeCopy(dir string, cutoff time.Time) error {
+	path := filepath.Join(dir, UpgradeCopy)
+	fi, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) || err == nil && !fi.ModTime().Before(cutoff) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return os.Remove(path)
+}
+
+// Copy copies db into the existing, empty file at path from one pinned read snapshot, so
+// concurrent commits neither appear in the copy nor restart it. It stops between steps of
+// pages once ctx is done. onSnapshot and onStep, if set, run once the snapshot is pinned
+// and after each step.
+func Copy(ctx context.Context, db *sql.DB, path string, pages int32, onSnapshot, onStep func()) error {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `BEGIN`); err != nil {
+		return err
+	}
+	defer conn.ExecContext(context.Background(), `ROLLBACK`)
+	// The first read starts the snapshot.
+	var n int
+	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema`).Scan(&n); err != nil {
+		return err
+	}
+	if onSnapshot != nil {
+		onSnapshot()
+	}
+	uri := "file:" + (&url.URL{Path: path}).EscapedPath() + "?mode=rw"
+	return conn.Raw(func(dc any) error {
+		src, ok := dc.(interface {
+			NewBackup(string) (*sqlite.Backup, error)
+		})
+		if !ok {
+			return errors.New("the SQLite driver does not support online backup")
+		}
+		bk, err := src.NewBackup(uri)
+		if err != nil {
+			return err
+		}
+		for more := true; more; {
+			if err = ctx.Err(); err != nil {
+				break
+			}
+			if more, err = bk.Step(pages); err != nil {
+				break
+			}
+			if onStep != nil {
+				onStep()
+			}
+		}
+		return errors.Join(err, bk.Finish())
+	})
+}
+
+// migrate applies the migrations up to version target.
+func (db *DB) migrate(ctx context.Context, target int) error {
 	return db.Write(ctx, func(tx *sql.Tx) error {
 		var version int
 		if err := tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
@@ -649,12 +788,12 @@ func (db *DB) migrate(ctx context.Context) error {
 		if version > len(migrations) {
 			return fmt.Errorf("database schema version %d is newer than this build supports (%d)", version, len(migrations))
 		}
-		for i := version; i < len(migrations); i++ {
+		for i := version; i < target; i++ {
 			if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {
 				return fmt.Errorf("migration %d: %w", i+1, err)
 			}
 		}
-		_, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, len(migrations)))
+		_, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, target))
 		return err
 	})
 }

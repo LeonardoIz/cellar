@@ -295,6 +295,7 @@ func TestRestoreRejectsDamagedBackups(t *testing.T) {
 		"other format":         func(t *testing.T, dir string) { editManifest(t, dir, func(m *Manifest) { m.Format = "cellar-bundle" }) },
 		"other version":        func(t *testing.T, dir string) { editManifest(t, dir, func(m *Manifest) { m.Version = 2 }) },
 		"other schema version": func(t *testing.T, dir string) { editManifest(t, dir, func(m *Manifest) { m.SchemaVersion-- }) },
+		"newer schema version": func(t *testing.T, dir string) { editManifest(t, dir, func(m *Manifest) { m.SchemaVersion++ }) },
 		"bad creation time":    func(t *testing.T, dir string) { editManifest(t, dir, func(m *Manifest) { m.CreatedAt = "yesterday" }) },
 		"escaping database path": func(t *testing.T, dir string) {
 			editManifest(t, dir, func(m *Manifest) { m.Database.Path = "../cellar.db" })

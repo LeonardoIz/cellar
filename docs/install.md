@@ -55,7 +55,7 @@ The server runs as uid 1000 with no capabilities, under the [ct](https://github.
 
 ## Update
 
-A new version can change the database when it starts, and an older version then refuses to open it. Going back needs a backup made before the update.
+A new version can change the database when it starts, and an older version then refuses to open it. Before changing it, Cellar keeps a copy in `/data/cellar-before-upgrade.db` for 30 days, and does not start if it cannot. The copy has no artifact files and is lost with the volume, so it does not replace a backup.
 
 1. Read the [changelog](../CHANGELOG.md).
 2. [Make a backup](backup.md#back-up).

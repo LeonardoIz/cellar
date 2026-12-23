@@ -25,7 +25,7 @@ docker compose exec cellar ct run cellar -- cellar backup -out /backup/2027-01-1
 
 ## Restore
 
-Restore into a new, empty volume with the same version of Cellar that made the backup. The command checks every file before it finishes and never changes the backup.
+Restore into a new, empty volume with the version of Cellar that made the backup or a later one. The command checks every file before it finishes and never changes the backup.
 
 ```sh
 docker volume create cellar-restored
