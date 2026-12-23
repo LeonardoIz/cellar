@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -55,6 +56,8 @@ type Principal struct {
 	Access    string     `json:"access,omitempty"` // clients only, as last read: canWrite checks the stored one
 	CreatedAt time.Time  `json:"created_at"`
 	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+	// LastUsedAt is filled by ListClients only, so that no client learns it of another.
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 }
 
 func (p Principal) IsOwner() bool { return p.Kind == KindOwner }
@@ -74,6 +77,12 @@ type Service struct {
 	notify func(Event)
 	// rankTimeout overrides DefaultSemanticTimeout (tests).
 	rankTimeout time.Duration
+
+	// uses counts the writes of last_used_at in flight; noting holds their clients.
+	uses   sync.WaitGroup
+	useMu  sync.Mutex
+	noting map[string]bool
+	closed bool
 }
 
 // Event names what a committed write touched, so the owner's view can reload it.
@@ -156,10 +165,14 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Principal, er
 	if !strings.HasPrefix(token, tokenPrefix) {
 		return Principal{}, ErrUnauthenticated
 	}
+	var used sql.NullString
 	p, err := s.scanPrincipal(s.db.Read.QueryRowContext(ctx,
-		`SELECT id, kind, name, access, created_at, revoked_at FROM principals WHERE token_hash = ?`, hashToken(token)))
+		`SELECT id, kind, name, access, created_at, revoked_at, last_used_at FROM principals WHERE token_hash = ?`, hashToken(token)), &used)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && p.RevokedAt != nil {
 		return Principal{}, ErrUnauthenticated
+	}
+	if err == nil {
+		s.noteUse(p, used)
 	}
 	return p, err
 }
@@ -214,15 +227,19 @@ func (s *Service) ListClients(ctx context.Context, actor Principal) ([]Principal
 		return nil, ErrForbidden
 	}
 	rows, err := s.db.Read.QueryContext(ctx,
-		`SELECT id, kind, name, access, created_at, revoked_at FROM principals WHERE kind = 'client' ORDER BY created_at, id`)
+		`SELECT id, kind, name, access, created_at, revoked_at, last_used_at FROM principals WHERE kind = 'client' ORDER BY created_at, id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	clients := []Principal{}
 	for rows.Next() {
-		p, err := s.scanPrincipal(rows)
+		var used sql.NullString
+		p, err := s.scanPrincipal(rows, &used)
 		if err != nil {
+			return nil, err
+		}
+		if p.LastUsedAt, err = parseNullTime(used); err != nil {
 			return nil, err
 		}
 		clients = append(clients, p)
@@ -525,11 +542,12 @@ func resolveProject(ctx context.Context, q querier, actor Principal, ref string)
 
 type scanner interface{ Scan(...any) error }
 
-func (s *Service) scanPrincipal(row scanner) (Principal, error) {
+// scanPrincipal reads the columns of a principal, and any that follow them into more.
+func (s *Service) scanPrincipal(row scanner, more ...any) (Principal, error) {
 	var p Principal
 	var created string
 	var revoked sql.NullString
-	if err := row.Scan(&p.ID, &p.Kind, &p.Name, &p.Access, &created, &revoked); err != nil {
+	if err := row.Scan(append([]any{&p.ID, &p.Kind, &p.Name, &p.Access, &created, &revoked}, more...)...); err != nil {
 		return Principal{}, err
 	}
 	if p.IsOwner() {

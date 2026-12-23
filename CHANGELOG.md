@@ -10,6 +10,8 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor v
 - **Outdated citations**, in a project, lists the references to older revisions and pins the current one. Over MCP it is `citations.outdated`, and in the API `GET …/citations/outdated`.
 - **Restore this revision**, on an earlier revision of an entry or a global entry, saves it again as a new one. Over MCP it is `objects.restore_revision` and `global.restore_revision`, and in the API `POST …/objects/{object}/restore` and `POST …/global/entries/{entry}/restore-revision`.
 - Search in every project and Global at once: as you type in **Search and commands** and with **Search in every project** on a project's results. Over MCP, `search` without `project`; in the API, `GET /api/v1/search`. It is full-text only.
+- **Settings**, **Account** shows when each connection was last used, counted from this version on. In the API it is `last_used_at` in `GET /api/v1/clients`.
+- **Settings** shows the installed version, with a link to its release notes.
 
 ## 0.3.0 - 2026-12-23
 

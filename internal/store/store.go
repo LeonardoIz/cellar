@@ -680,7 +680,11 @@ var migrations = []string{
 	INSERT INTO global_fts (entry_id, title, body)
 		SELECT e.id, r.title, CASE r.description WHEN '' THEN r.body ELSE r.description || char(10) || r.body END
 		FROM global_entries e JOIN global_revisions r ON r.entry_id = e.id AND r.revision = e.current_revision
-		WHERE r.removed = 0;`,
+		WHERE r.removed = 0;
+
+	-- last_used_at is when a client's credential was last accepted, give or take a few
+	-- minutes. It stays NULL for the owner.
+	ALTER TABLE principals ADD COLUMN last_used_at TEXT;`,
 }
 
 // pageKey is a SQL expression for 12 random letters and digits, about 71 bits from SQLite's

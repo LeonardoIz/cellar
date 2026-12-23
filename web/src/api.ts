@@ -4,9 +4,9 @@ import type { CanvasContent } from "./canvasModel";
 // Types mirror internal/core JSON. See docs/api.md.
 export type Author = { id: string; name: string; kind: string };
 export type Principal = { id: string; kind: string; name: string };
-export type Me = Principal & { preferences?: Preferences }; // absent until the owner chooses something
+export type Me = Principal & { preferences?: Preferences; version?: string }; // preferences: absent until the owner chooses something
 export type Access = "full" | "projects" | "read";
-export type Client = Principal & { access: Access; created_at: string; revoked_at?: string };
+export type Client = Principal & { access: Access; created_at: string; revoked_at?: string; last_used_at?: string };
 export type Project = { id: string; slug: string; name: string };
 export type TrashItem = { id: string; kind: "project" | "artifact" | "object" | "global"; type?: string; format?: Format; title: string; project_id: string; project: string; slug: string; deleted_at: string; deleted_by: Author; expires_at: string };
 export type LogEntry = {

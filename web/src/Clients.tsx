@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AccessField, LEVELS } from "./Access";
 import { ApiError, authStatus, type Access, type Api, type Client } from "./api";
-import { dateTimeFormat, Icon, Loaded, message, textProblem, useLoad, useRefresh } from "./ui";
+import { dateTimeFormat, Icon, Loaded, message, textProblem, useLoad, useRefresh, When } from "./ui";
 
 type Load<T> = ReturnType<typeof useLoad<T>>;
 const when = (iso: string) => <time dateTime={iso}>{dateTimeFormat.format(new Date(iso))}</time>;
@@ -309,6 +309,8 @@ function ClientList({ api, clients, onRevoked }: { api: Api; clients: Load<Clien
                     <span className={named(c.name) > 1 ? undefined : "sr-only"}>{idOf(c, `client-id-${c.id}`)}, </span>
                     Created {when(c.created_at)}
                     {c.revoked_at && <>, Revoked {when(c.revoked_at)}</>}
+                    {/* A revoked one without a use, as an import makes them, says nothing about it. */}
+                    {c.last_used_at ? <>, Last used <When at={c.last_used_at} /></> : !c.revoked_at && ", No use recorded"}
                   </small>
                 </div>
                 {!c.revoked_at && <ClientAccess api={api} client={c} onChanged={clients.reload} onResult={setResult} />}

@@ -474,7 +474,7 @@ func TestSearchAll(t *testing.T) {
 		t.Fatalf("interleaved %+v", two)
 	}
 	same(f.a, "zephyr", a.ID, b.ID, g.ID, old.ID) // no notes
-	same(f.b, "zephyr", a.ID, b.ID)              // and no Global without access to it
+	same(f.b, "zephyr", a.ID, b.ID)               // and no Global without access to it
 	// Every word in Global alone keeps projects from matching only some of them.
 	if r := same(f.owner, "zephyr sails", g.ID); r.Partial {
 		t.Fatal("partial")

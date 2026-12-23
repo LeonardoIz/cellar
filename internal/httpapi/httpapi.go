@@ -325,9 +325,11 @@ func (a *api) me(w http.ResponseWriter, r *http.Request, p core.Principal) {
 	out := struct {
 		core.Principal
 		Preferences *core.Preferences `json:"preferences,omitempty"`
+		Version     string            `json:"version,omitempty"` // of this server, for the owner's Settings
 	}{Principal: p}
 	var err error
 	if p.IsOwner() {
+		out.Version = mcpserver.Version
 		out.Preferences, err = a.svc.Preferences(r.Context(), p)
 	}
 	a.respond(w, r, http.StatusOK, out, err)
