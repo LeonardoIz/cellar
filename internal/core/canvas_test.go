@@ -27,7 +27,20 @@ func TestCanvasValidation(t *testing.T) {
 	arrowGeometry := CanvasElement{ID: "a", Kind: KindArrow, From: "t", To: "u", X: 5}
 	cardOnText := box("t", KindText, "")
 	cardOnText.ObjectID = "x"
+	arrow := func(set func(*CanvasElement)) Canvas {
+		a := CanvasElement{ID: "a", Kind: KindArrow, From: "t", To: "u"}
+		set(&a)
+		return ok(box("t", KindText, ""), box("u", KindText, ""), a)
+	}
+	if err := arrow(func(a *CanvasElement) { a.FromSide, a.ToSide, a.FromEnd, a.ToEnd = "top", "left", "arrow", "none" }).validate(); err != nil {
+		t.Fatal(err)
+	}
+	sided := box("t", KindText, "")
+	sided.FromSide = "top"
 	for name, c := range map[string]Canvas{
+		"bad side":       arrow(func(a *CanvasElement) { a.ToSide = "middle" }),
+		"bad end":        arrow(func(a *CanvasElement) { a.FromEnd = "dot" }),
+		"side on text":   ok(sided),
 		"version":        {Version: 2},
 		"duplicate id":   ok(box("t", KindText, ""), box("t", KindSticky, "")),
 		"bad id":         ok(box("a b", KindText, "")),
@@ -186,4 +199,36 @@ func TestCanvasStoredContent(t *testing.T) {
 	delete(d.Fields, "other")
 	d.Body = "not in the canvas"
 	wantErr(t, ValidateDraft(d), ErrInvalid)
+}
+
+func TestCanvasFront(t *testing.T) {
+	c := Canvas{Version: 1, Elements: []CanvasElement{box("a", KindText, ""), box("b", KindText, ""), box("c", KindText, "")}}
+	order := func(ch CanvasChange) string {
+		t.Helper()
+		var ids []string
+		for _, e := range must(c.apply(ch)).Elements {
+			ids = append(ids, e.ID+e.Text)
+		}
+		return strings.Join(ids, " ")
+	}
+	if got := order(CanvasChange{Front: []string{"a"}}); got != "b c a" {
+		t.Errorf("front: %s", got)
+	}
+	if got := order(CanvasChange{Upsert: []CanvasElement{box("b", KindText, "!"), box("d", KindText, "")}, Delete: []string{"a"}, Front: []string{"d", "b"}}); got != "c d b!" {
+		t.Errorf("batch: %s", got)
+	}
+	if got := order(CanvasChange{Delete: []string{"a"}, Front: []string{"b"}}); got != "c b" {
+		t.Errorf("after a delete: %s", got)
+	}
+	for _, front := range [][]string{{"nope"}, {"a", "a"}} {
+		if _, err := c.apply(CanvasChange{Front: front}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("front %q: %v", front, err)
+		}
+	}
+	if _, err := c.apply(CanvasChange{Delete: []string{"a"}, Front: []string{"a"}}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("front of a deleted element: %v", err)
+	}
+	if c.Elements[0].ID != "a" {
+		t.Error("apply changed its receiver")
+	}
 }

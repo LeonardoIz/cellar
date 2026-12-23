@@ -81,8 +81,9 @@ type applyIn struct {
 	ObjectID         string               `json:"object_id" jsonschema:"canvas ID"`
 	ExpectedRevision int                  `json:"expected_revision" jsonschema:"the current revision you read; a stale value fails with conflict and the current_revision"`
 	Title            string               `json:"title,omitempty" jsonschema:"new title; empty keeps it"`
-	Upsert           []core.CanvasElement `json:"upsert,omitempty" jsonschema:"elements to replace by id or append. kind is text, sticky, shape (shape: rectangle, ellipse or diamond), group, image (artifact_id), card (object_id, section) or arrow (from, to); all but arrow need x, y, width and height; parent names a group; revision 0 pins the current one"`
+	Upsert           []core.CanvasElement `json:"upsert,omitempty" jsonschema:"elements to replace by id or append. kind is text, sticky, shape (shape: rectangle, ellipse or diamond), group, image (artifact_id), card (object_id, section) or arrow (from, to; optional from_side and to_side: top, right, bottom or left; from_end and to_end: none or arrow); all but arrow need x, y, width and height; parent names a group; revision 0 pins the current one"`
 	Delete           []string             `json:"delete,omitempty" jsonschema:"element IDs to remove"`
+	Front            []string             `json:"front,omitempty" jsonschema:"element IDs to draw above the rest, in this order"`
 	IdempotencyKey   string               `json:"idempotency_key,omitempty" jsonschema:"retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters"`
 }
 
@@ -155,10 +156,10 @@ func Operations(svc *core.Service) []registry.Operation {
 				return compactCanvas(svc.CreateCanvas(ctx, p, in.Project, in.IdempotencyKey, core.TypeDocument, in.Title,
 					core.Canvas{Version: core.CanvasVersion, Elements: in.Elements}))
 			}),
-		registry.New(op("canvases.apply", "Edit a canvas atomically at expected_revision: upsert elements by ID, delete IDs, rename. Returns the new revision.", true, writeLimit),
+		registry.New(op("canvases.apply", "Edit a canvas atomically at expected_revision: upsert elements by ID, delete IDs, bring IDs to the front, rename. Returns the new revision.", true, writeLimit),
 			func(ctx context.Context, p core.Principal, in applyIn) (writeOut, error) {
 				return compactCanvas(svc.ApplyCanvas(ctx, p, in.Project, in.ObjectID, in.IdempotencyKey, in.ExpectedRevision,
-					core.CanvasChange{Title: in.Title, Upsert: in.Upsert, Delete: in.Delete}))
+					core.CanvasChange{Title: in.Title, Upsert: in.Upsert, Delete: in.Delete, Front: in.Front}))
 			}),
 		registry.New(op("documents.create", "Create a shared Markdown document citing pinned references. Returns {object_id, revision}.", true, writeLimit),
 			func(ctx context.Context, p core.Principal, in createDocIn) (writeOut, error) {

@@ -296,6 +296,10 @@ type edge struct {
 	ID       string `json:"id"`
 	FromNode string `json:"fromNode"`
 	ToNode   string `json:"toNode"`
+	FromSide string `json:"fromSide,omitempty"`
+	ToSide   string `json:"toSide,omitempty"`
+	FromEnd  string `json:"fromEnd,omitempty"`
+	ToEnd    string `json:"toEnd,omitempty"`
 	Color    string `json:"color,omitempty"`
 	Label    string `json:"label,omitempty"`
 }
@@ -314,7 +318,7 @@ func canvas(o core.Object, files map[string]string) (string, error) {
 	nodes, edges := []node{}, []edge{}
 	for _, e := range c.Elements {
 		if e.Kind == core.KindArrow {
-			edges = append(edges, edge{ID: e.ID, FromNode: e.From, ToNode: e.To, Color: colors[e.Color], Label: e.Text})
+			edges = append(edges, edge{ID: e.ID, FromNode: e.From, ToNode: e.To, FromSide: e.FromSide, ToSide: e.ToSide, FromEnd: e.FromEnd, ToEnd: e.ToEnd, Color: colors[e.Color], Label: e.Text})
 			continue
 		}
 		round := func(f float64) int { return int(math.Round(f)) }

@@ -45,7 +45,7 @@ func TestWrite(t *testing.T) {
 	must(svc.CreateCanvas(ctx, owner, "tides", "", core.TypeDocument, "Board", core.Canvas{Version: 1, Elements: []core.CanvasElement{
 		{ID: "c", Kind: "card", Width: 10, Height: 10, ObjectID: doc.ID}, {ID: "d", Kind: "card", Width: 10, Height: 10, ObjectID: gone.ID},
 		{ID: "i", Kind: "image", Width: 10, Height: 10.6, ArtifactID: img.ID}, {ID: "g", Kind: "group", Width: 100, Height: 100, Text: "All"},
-		{ID: "a", Kind: "arrow", From: "c", To: "i", Text: "shows", Color: "red"}}}))
+		{ID: "a", Kind: "arrow", From: "c", To: "i", Text: "shows", Color: "red", FromSide: "right", ToEnd: "none"}}}))
 	must(svc.DeleteObject(ctx, owner, "tides", gone.ID, "", 1))
 	must(svc.CreateGlobal(ctx, owner, "", core.GlobalDraft{Kind: core.GlobalSkill, Title: "deploy", Description: "When deploying", Body: "Steps"}))
 
@@ -81,7 +81,8 @@ func TestWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(c.Nodes) != 4 || c.Nodes[0].Type != "group" || c.Nodes[1].File != "projects/tides/notes/Plan- A-B.md" || c.Nodes[2].Text != "Gone" ||
-		c.Nodes[3].File != "projects/tides/artifacts/tide chart.png" || c.Nodes[3].Height != 11 || len(c.Edges) != 1 || c.Edges[0].Color != "1" {
+		c.Nodes[3].File != "projects/tides/artifacts/tide chart.png" || c.Nodes[3].Height != 11 || len(c.Edges) != 1 || c.Edges[0].Color != "1" ||
+		c.Edges[0].FromSide != "right" || c.Edges[0].ToSide != "" || c.Edges[0].ToEnd != "none" {
 		t.Errorf("canvas %+v", c)
 	}
 }

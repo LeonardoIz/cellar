@@ -1264,7 +1264,7 @@
         "operationId": "applyCanvas",
         "tags": ["objects"],
         "summary": "Apply a batch of element upserts and deletes as one revision",
-        "description": "Each upsert replaces the element with the same ID in place, or appends it. Each delete removes an existing element; nothing that refers to it is removed, so the batch must also delete or change arrows and children that would dangle. An element may appear only once per batch. A non-empty `title` renames the canvas. The result must be a valid canvas, otherwise nothing is written. `409` with `current_revision` when `expected_revision` is stale.",
+        "description": "Each upsert replaces the element with the same ID in place, or appends it. Each delete removes an existing element; nothing that refers to it is removed, so the batch must also delete or change arrows and children that would dangle. An element may appear only once among them. `front` then moves the elements it lists to the end, in its order, so they are drawn above the rest. A non-empty `title` renames the canvas. The result must be a valid canvas, otherwise nothing is written. `409` with `current_revision` when `expected_revision` is stale.",
         "parameters": [
           {"$ref": "#/components/parameters/IdempotencyKey"}
         ],
@@ -1285,6 +1285,11 @@
                     "items": {"$ref": "#/components/schemas/CanvasElement"}
                   },
                   "delete": {
+                    "type": "array",
+                    "maxItems": 1000,
+                    "items": {"$ref": "#/components/schemas/CanvasElementID"}
+                  },
+                  "front": {
                     "type": "array",
                     "maxItems": 1000,
                     "items": {"$ref": "#/components/schemas/CanvasElementID"}
@@ -2830,7 +2835,7 @@
       "CanvasElementID": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
       "CanvasElement": {
         "type": "object",
-        "description": "One canvas element. Every kind but `arrow` needs `width` and `height` (positive, at most 100,000) and may set `x` and `y` (within ±1,000,000, default 0). `text` is the content of text, sticky and shape elements and the label or alt text of the others, at most 4,000 characters. `parent` names a group (groups do not nest). An arrow connects `from` and `to`, two different elements that are not arrows. An image shows `revision` of artifact `artifact_id` from the same project. A card cites `revision` of object `object_id` from the same project, optionally one `section`; only notes may cite notes. On input, `revision` 0 or absent pins the current revision. Attributes that do not apply to the kind are rejected. Elements are drawn in array order.",
+        "description": "One canvas element. Every kind but `arrow` needs `width` and `height` (positive, at most 100,000) and may set `x` and `y` (within ±1,000,000, default 0). `text` is the content of text, sticky and shape elements and the label or alt text of the others, at most 4,000 characters. `parent` names a group (groups do not nest). An arrow connects `from` and `to`, two different elements that are not arrows. `from_side` and `to_side` fix the side it meets each one at, the nearest when absent; `from_end` and `to_end` are its ends, `none` and `arrow` when absent. An image shows `revision` of artifact `artifact_id` from the same project. A card cites `revision` of object `object_id` from the same project, optionally one `section`; only notes may cite notes. On input, `revision` 0 or absent pins the current revision. Attributes that do not apply to the kind are rejected. Elements are drawn in array order.",
         "required": ["id", "kind"],
         "additionalProperties": false,
         "properties": {
@@ -2846,6 +2851,10 @@
           "parent": {"$ref": "#/components/schemas/CanvasElementID"},
           "from": {"$ref": "#/components/schemas/CanvasElementID"},
           "to": {"$ref": "#/components/schemas/CanvasElementID"},
+          "from_side": {"type": "string", "enum": ["top", "right", "bottom", "left"]},
+          "to_side": {"type": "string", "enum": ["top", "right", "bottom", "left"]},
+          "from_end": {"type": "string", "enum": ["none", "arrow"]},
+          "to_end": {"type": "string", "enum": ["none", "arrow"]},
           "artifact_id": {"type": "string", "maxLength": 64},
           "object_id": {"type": "string", "maxLength": 64},
           "revision": {"type": "integer", "minimum": 0},

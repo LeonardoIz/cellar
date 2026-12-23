@@ -45,6 +45,8 @@ const (
 var (
 	canvasIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	canvasShapes    = []string{"rectangle", "ellipse", "diamond"}
+	canvasSides     = []string{"top", "right", "bottom", "left"}
+	canvasEnds      = []string{"none", "arrow"}
 	canvasColors    = []string{"gray", "red", "orange", "yellow", "green", "blue", "purple", "pink"}
 	// canvasAllowed lists the optional attributes each kind accepts besides id and kind.
 	canvasAllowed = map[string][]string{
@@ -54,7 +56,7 @@ var (
 		KindGroup:  {"geometry", "text", "color"},
 		KindImage:  {"geometry", "text", "parent", "artifact_id", "revision"},
 		KindCard:   {"geometry", "text", "color", "parent", "object_id", "revision", "section"},
-		KindArrow:  {"text", "color", "from", "to"},
+		KindArrow:  {"text", "color", "from", "to", "from_side", "to_side", "from_end", "to_end"},
 	}
 )
 
@@ -67,7 +69,9 @@ type Canvas struct {
 // CanvasElement is one element. Which attributes apply depends on Kind:
 // geometry (x, y, width, height) on every kind but arrow; text as the content of text,
 // sticky and shape, and as the label or alt text of the others; shape on a shape;
-// parent naming a group; from and to naming the elements an arrow connects;
+// parent naming a group; from and to naming the elements an arrow connects, from_side
+// and to_side fixing the side it meets them at (empty: the nearest), from_end and
+// to_end its ends (empty: none and arrow);
 // artifact_id and revision naming an artifact revision of the same project on an
 // image; object_id, revision and optional section citing an object of the same
 // project on a card. Revision 0 on input pins the current revision.
@@ -84,6 +88,10 @@ type CanvasElement struct {
 	Parent     string  `json:"parent,omitempty"`
 	From       string  `json:"from,omitempty"`
 	To         string  `json:"to,omitempty"`
+	FromSide   string  `json:"from_side,omitempty"`
+	ToSide     string  `json:"to_side,omitempty"`
+	FromEnd    string  `json:"from_end,omitempty"`
+	ToEnd      string  `json:"to_end,omitempty"`
 	ArtifactID string  `json:"artifact_id,omitempty"`
 	ObjectID   string  `json:"object_id,omitempty"`
 	Revision   int     `json:"revision,omitempty"`
@@ -91,12 +99,14 @@ type CanvasElement struct {
 }
 
 // CanvasChange edits a canvas: each upsert replaces the element with its ID in place
-// or appends it, and each delete removes an existing element. A non-empty Title
-// renames the canvas. Deleting an element does not delete what refers to it.
+// or appends it, and each delete removes an existing element. Front then moves the
+// elements it lists to the end, in its order, so they are drawn above the rest. A
+// non-empty Title renames the canvas. Deleting an element does not delete what refers to it.
 type CanvasChange struct {
 	Title  string          `json:"title,omitempty"`
 	Upsert []CanvasElement `json:"upsert,omitempty"`
 	Delete []string        `json:"delete,omitempty"`
+	Front  []string        `json:"front,omitempty"`
 }
 
 // CanvasObject is an object revision whose canvas is decoded. Fields omit the raw canvas.
@@ -215,6 +225,16 @@ func (c Canvas) validate() error {
 			if e.From == e.To {
 				return bad("an arrow must connect two different elements")
 			}
+			for _, side := range []string{e.FromSide, e.ToSide} {
+				if side != "" && !slices.Contains(canvasSides, side) {
+					return bad("from_side and to_side must be one of %s", strings.Join(canvasSides, ", "))
+				}
+			}
+			for _, end := range []string{e.FromEnd, e.ToEnd} {
+				if end != "" && !slices.Contains(canvasEnds, end) {
+					return bad("from_end and to_end must be none or arrow")
+				}
+			}
 		case KindImage:
 			if e.ArtifactID == "" || len(e.ArtifactID) > 64 {
 				return bad("an image needs an artifact_id")
@@ -241,7 +261,8 @@ func (e CanvasElement) attributes() []string {
 	}{
 		{"geometry", e.X != 0 || e.Y != 0 || e.Width != 0 || e.Height != 0},
 		{"text", e.Text != ""}, {"shape", e.Shape != ""}, {"color", e.Color != ""}, {"parent", e.Parent != ""},
-		{"from", e.From != ""}, {"to", e.To != ""}, {"artifact_id", e.ArtifactID != ""},
+		{"from", e.From != ""}, {"to", e.To != ""},
+		{"from_side", e.FromSide != ""}, {"to_side", e.ToSide != ""}, {"from_end", e.FromEnd != ""}, {"to_end", e.ToEnd != ""}, {"artifact_id", e.ArtifactID != ""},
 		{"object_id", e.ObjectID != ""}, {"revision", e.Revision != 0}, {"section", e.Section != ""},
 	} {
 		if a.set {
@@ -251,7 +272,7 @@ func (e CanvasElement) attributes() []string {
 	return out
 }
 
-// apply returns c with ch's upserts and deletes, not yet validated.
+// apply returns c with ch's upserts, deletes and order, not yet validated.
 func (c Canvas) apply(ch CanvasChange) (Canvas, error) {
 	index := make(map[string]int, len(c.Elements))
 	for i, e := range c.Elements {
@@ -278,7 +299,19 @@ func (c Canvas) apply(ch CanvasChange) (Canvas, error) {
 			out = append(out, e)
 		}
 	}
+	all := slices.Clone(out) // where index points
 	out = slices.DeleteFunc(out, func(e CanvasElement) bool { return deleted[e.ID] })
+	front := make([]CanvasElement, 0, len(ch.Front))
+	raised := map[string]bool{}
+	for _, id := range ch.Front {
+		i, ok := index[id]
+		if !ok || deleted[id] || raised[id] {
+			return c, fmt.Errorf("%w: canvas: cannot bring element %q to the front: it does not exist or is listed twice", ErrInvalid, id)
+		}
+		raised[id] = true
+		front = append(front, all[i])
+	}
+	out = append(slices.DeleteFunc(out, func(e CanvasElement) bool { return raised[e.ID] }), front...)
 	return Canvas{Version: c.Version, Elements: out}, nil
 }
 
@@ -489,7 +522,7 @@ func (s *Service) ApplyCanvas(ctx context.Context, actor Principal, projectRef, 
 	if expected < 1 {
 		return CanvasObject{}, fmt.Errorf("%w: expected_revision is required", ErrInvalid)
 	}
-	if ch.Title == "" && len(ch.Upsert) == 0 && len(ch.Delete) == 0 {
+	if ch.Title == "" && len(ch.Upsert) == 0 && len(ch.Delete) == 0 && len(ch.Front) == 0 {
 		return CanvasObject{}, fmt.Errorf("%w: the change is empty", ErrInvalid)
 	}
 	return canvasObject(s.mutate(ctx, actor, projectRef, idemKey, []any{"canvas", objectID, expected, ch}, func(tx *sql.Tx, p Project, now string) (string, int, error) {

@@ -3,14 +3,14 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ApiError, type Api, type CanvasObject } from "./api";
 import { CanvasEditor, CanvasView } from "./Canvas";
-import { clean, type El } from "./canvasModel";
+import { clean, raise, type El } from "./canvasModel";
 
 const owner = { id: "u-owner", kind: "owner", name: "Owner" };
 const a: El = { id: "a", kind: "sticky", x: 0, y: 0, width: 200, height: 160, text: "Alpha", color: "yellow" };
 const b: El = { id: "b", kind: "shape", shape: "ellipse", x: 400, y: 0, width: 180, height: 120, text: "Beta" };
 
 let canvas: CanvasObject;
-let posts: { path: string; body: { expected_revision: number; upsert?: El[]; delete?: string[]; title?: string }; key: string }[];
+let posts: { path: string; body: { expected_revision: number; upsert?: El[]; delete?: string[]; front?: string[]; title?: string }; key: string }[];
 let fail: ApiError[];
 let uploads: string[];
 
@@ -30,7 +30,7 @@ const api = vi.fn(async (path: string, init?: { method?: string; body?: unknown;
       if (i >= 0) els[i] = e;
       else els.push(e);
     }
-    canvas = obj(els, { revision: canvas.revision + 1, current_revision: canvas.revision + 1, title: body.title ?? canvas.title });
+    canvas = obj(raise(els, body.front ?? []), { revision: canvas.revision + 1, current_revision: canvas.revision + 1, title: body.title ?? canvas.title });
     return canvas;
   }
   if (path.startsWith("/projects/p1/objects/board/canvas")) return canvas;
@@ -463,4 +463,42 @@ test("an image pasted on a private canvas needs the acknowledgement; Cancel uplo
   await user.click(within(consent).getByRole("button", { name: "Upload and place" }));
   await waitFor(() => expect(canvasEls()).toHaveLength(3));
   expect(uploads).toEqual(["/projects/p1/artifacts?filename=image.png"]);
+});
+
+test("elements go to the front or the back, also from the keyboard, and saving sends only the new order", async () => {
+  const { user, onDirty } = await open();
+  act(() => el("a").focus());
+  await user.click(screen.getByRole("button", { name: "Bring to front" }));
+  expect(canvasEls().map((e) => e.dataset.id)).toEqual(["b", "a"]);
+  await save(user);
+  await screen.findByText("Saved as r2.");
+  expect(posts[0].body).toEqual({ expected_revision: 1, front: ["a"] });
+  expect(onDirty).toHaveBeenLastCalledWith(false);
+  act(() => el("a").focus());
+  await user.keyboard("[[");
+  expect(canvasEls().map((e) => e.dataset.id)).toEqual(["a", "b"]);
+  await user.keyboard("{Control>}z{/Control}"); // the second press changed nothing, so one undo is enough
+  expect(onDirty).toHaveBeenLastCalledWith(false);
+});
+
+test("a connector takes fixed sides and arrowheads, and goes back to the defaults", async () => {
+  canvas = obj([a, b, { id: "ar", kind: "arrow", from: "a", to: "b" }]);
+  const { user } = await open();
+  const line = () => el("ar").querySelectorAll("path")[1];
+  expect(line().getAttribute("d")).toMatch(/^M[^C]+L/);
+  act(() => el("ar").focus());
+  await user.selectOptions(screen.getByRole("combobox", { name: "Start" }), "bottom");
+  await user.click(screen.getByRole("checkbox", { name: "Arrowhead at the start" }));
+  await user.click(screen.getByRole("checkbox", { name: "Arrowhead at the end" }));
+  expect(line().getAttribute("d")).toMatch(/^M100 160C100 /);
+  expect([line().hasAttribute("marker-start"), line().hasAttribute("marker-end")]).toEqual([true, false]);
+  await save(user);
+  await screen.findByText("Saved as r2.");
+  expect(posts[0].body.upsert).toEqual([{ id: "ar", kind: "arrow", from: "a", to: "b", from_side: "bottom", from_end: "arrow", to_end: "none" }]);
+  await user.selectOptions(screen.getByRole("combobox", { name: "Start" }), "");
+  await user.click(screen.getByRole("checkbox", { name: "Arrowhead at the start" }));
+  await user.click(screen.getByRole("checkbox", { name: "Arrowhead at the end" }));
+  await save(user);
+  await screen.findByText("Saved as r3.");
+  expect(posts[1].body.upsert).toEqual([{ id: "ar", kind: "arrow", from: "a", to: "b" }]);
 });

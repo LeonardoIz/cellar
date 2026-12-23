@@ -178,7 +178,7 @@ function Workbench({ api, projectId, projectName, initial, latestRevision, onDir
   const els = hist.present;
   const change = useMemo(() => M.diff(server.canvas.elements, els), [server, els]);
   const titleChanged = title.trim() !== server.title;
-  const dirty = titleChanged || change.upsert.length > 0 || change.delete.length > 0;
+  const dirty = titleChanged || change.upsert.length > 0 || change.delete.length > 0 || change.front.length > 0;
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const busy = status.step === "saving";
@@ -253,6 +253,7 @@ function Workbench({ api, projectId, projectName, initial, latestRevision, onDir
       ...(titleChanged ? { title: title.trim() } : {}),
       ...(change.upsert.length ? { upsert: change.upsert } : {}),
       ...(change.delete.length ? { delete: change.delete } : {}),
+      ...(change.front.length ? { front: change.front } : {}),
     };
     // The same request keeps its key, so retrying an unconfirmed save never writes twice.
     const req = JSON.stringify([server.id, body]);
@@ -290,7 +291,7 @@ function Workbench({ api, projectId, projectName, initial, latestRevision, onDir
     setServer(latest);
     // Undo must never put the pre-merge snapshot back over another author's edits.
     const delta = M.diff(latest.canvas.elements, r.elements);
-    const past = delta.upsert.length || delta.delete.length ? [latest.canvas.elements] : [];
+    const past = delta.upsert.length || delta.delete.length || delta.front.length ? [latest.canvas.elements] : [];
     setHist({ past, present: r.elements, future: [] });
     if (!titleChanged) setTitle(latest.title);
     setConflict(null);

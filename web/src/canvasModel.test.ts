@@ -13,8 +13,8 @@ test("clean drops empty fields and orders keys, so equal elements compare equal"
 test("diff sends only changed or new elements and the removed IDs", () => {
   const base = [sticky("a"), sticky("b"), sticky("c")];
   const draft = [sticky("a"), { ...sticky("b"), text: "B" }, sticky("d")];
-  expect(M.diff(base, draft)).toEqual({ upsert: [M.clean(draft[1]), M.clean(draft[2])], delete: ["c"] });
-  expect(M.diff(base, base)).toEqual({ upsert: [], delete: [] });
+  expect(M.diff(base, draft)).toEqual({ upsert: [M.clean(draft[1]), M.clean(draft[2])], delete: ["c"], front: [] });
+  expect(M.diff(base, base)).toEqual({ upsert: [], delete: [], front: [] });
 });
 
 test("removing elements drops dangling connectors and clears orphaned parents", () => {
@@ -118,4 +118,33 @@ test("snap takes the closest line on each axis within reach", () => {
   const o = { x: 200, y: 0, w: 100, h: 100 };
   expect(M.snap({ x: 197, y: 300, w: 40, h: 40 }, [o], 5)).toEqual({ dx: 3, dy: 0, guides: [{ x1: 200, x2: 200, y1: 0, y2: 340 }] });
   expect(M.snap({ x: 20, y: 300, w: 40, h: 40 }, [o], 5)).toEqual({ dx: 0, dy: 0, guides: [] });
+});
+
+test("restack moves a group with its members; diff and rebase carry the order", () => {
+  const els: El[] = [{ id: "g", kind: "group", x: 0, y: 0, width: 300, height: 300 }, sticky("a", 10, { parent: "g" }), sticky("b"), sticky("c")];
+  const ids = (list: El[]) => list.map((e) => e.id).join("");
+  const front = M.restack(els, ["g"], "front");
+  expect(ids(front)).toBe("bcga");
+  expect(M.restack(front, ["g"], "front")).toBe(front);
+  const back = M.restack(els, ["c"], "back");
+  expect(ids(back)).toBe("cgab");
+  for (const draft of [front, back, [...back.slice(1), sticky("n"), back[0]]]) {
+    const d = M.diff(els, draft);
+    const kept = els.filter((e) => !d.delete.includes(e.id));
+    const added = d.upsert.filter((e) => !els.some((x) => x.id === e.id));
+    expect(ids(M.raise([...kept, ...added], d.front))).toBe(ids(draft)); // as the server applies it
+  }
+  expect(ids(M.rebase(els, front, [...els.filter((e) => e.id !== "a"), sticky("t")]).elements)).toBe("bctg");
+});
+
+test("a connector curves only once a side is fixed, and the curve counts for the extent", () => {
+  const [p, q] = [{ x: 0, y: 0, w: 100, h: 100 }, { x: 300, y: 0, w: 100, h: 100 }];
+  expect(M.arrowShape(p, q)).toMatchObject({ d: "M100 50L300 50", mid: { x: 200, y: 50 } });
+  const top = M.arrowShape(p, q, "top", "top");
+  expect(top.d).toBe("M50 0C50 -150 350 -150 350 0");
+  expect(top.mid).toEqual({ x: 200, y: -112.5 });
+  expect(M.arrowShape(p, q, undefined, "bottom").d).toMatch(/^M100 50C/); // the free end leaves towards the other
+  const els: El[] = [{ id: "a", kind: "text", width: 100, height: 100 }, { id: "b", kind: "text", x: 300, width: 100, height: 100 }, { id: "c", kind: "arrow", from: "a", to: "b", from_side: "top", to_side: "top" }];
+  expect(M.extent(els)).toEqual({ x: 0, y: -112.5, w: 400, h: 212.5 });
+  expect(M.extent(els.slice(0, 2))).toEqual(M.bounds(els));
 });
