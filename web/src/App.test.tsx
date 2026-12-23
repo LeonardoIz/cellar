@@ -3124,7 +3124,7 @@ test("OIDC sign-out asks before dropping a draft, ends the server session, and a
   expect(out.at(-1)).toMatchObject({ path: "/api/v1/auth/logout", init: { credentials: "same-origin" } });
   expect(out.at(-1)!.init.body).toBeUndefined();
   expect(oidc.session).toBe(false);
-  expect(socket().closedWith).toBe(1000);
+  await waitFor(() => expect(socket().closedWith).toBe(1000)); // closed by an effect, after the page shows it
   expect(await screen.findByRole("link", { name: "Sign in with SSO" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Continue your session" })).toBeNull();
   noSecrets();
