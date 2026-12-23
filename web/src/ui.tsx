@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import type { Change } from "./api";
+import { ApiError, type Change } from "./api";
 
 export function describe(c: Pick<Change, "action" | "revision" | "undoes" | "removed">) {
   if (c.action === "undo") return c.removed ? `r${c.revision} deleted (undo of r${c.undoes})` : `r${c.revision} undo of r${c.undoes}`;
@@ -290,6 +290,55 @@ export function nearDay(d: Date) {
   if (d.toDateString() === now.toDateString()) return "Today";
   return d.toDateString() === new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).toDateString() ? "Yesterday" : "";
 }
+
+// The note above an earlier revision, with the actions on it. restore saves it as a new revision and is absent
+// when that is not offered. Nothing is lost by restoring, so it does not ask first.
+export function EarlierRevision({ current, restore, onRestored, onLatest, children }: {
+  current: number;
+  restore?: () => Promise<number>;
+  onRestored: (revision: number) => void;
+  onLatest: (current?: number) => void; // after a conflict
+  children?: ReactNode;
+}) {
+  const [state, setState] = useState<{ step: "idle" | "busy" } | { step: "conflict"; text: string; current?: number } | { step: "error"; text: string }>({ step: "idle" });
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
+  async function run() {
+    setState({ step: "busy" });
+    try {
+      const n = await restore!();
+      if (!mounted.current) return; // the owner moved on; the live stream refreshes the lists
+      setState({ step: "idle" });
+      onRestored(n);
+    } catch (err) {
+      if (!mounted.current) return;
+      if (err instanceof ApiError && err.status === 409) setState({ step: "conflict", text: err.message.replace(/^conflict: /, ""), current: err.currentRevision });
+      else setState({ step: "error", text: message(err) });
+    }
+  }
+  return (
+    <>
+      <div className="note row spread">
+        <p>Earlier revision. The current revision is r{current}.</p>
+        <span className="row">
+          {restore && <button className="secondary small" disabled={state.step === "busy"} onClick={() => void run()}>{state.step === "busy" ? "Restoring…" : "Restore this revision"}</button>}
+          {children}
+        </span>
+      </div>
+      {state.step === "conflict" && (
+        <div role="alert" className="error-box">
+          <p>Another change came first ({state.text}). Review the latest revision before restoring.</p>
+          <button className="secondary small" onClick={() => (setState({ step: "idle" }), onLatest(state.current))}>Load latest revision</button>
+        </div>
+      )}
+      {state.step === "error" && <p role="alert" className="error">Restore failed: {state.text}</p>}
+    </>
+  );
+}
+
 // Brief dates for list rows: the time today, then Yesterday, the day this year and the full date before. The title
 // carries the exact time.
 export function When({ at }: { at: string }) {

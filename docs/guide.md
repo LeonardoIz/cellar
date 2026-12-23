@@ -32,7 +32,7 @@ Notes are GitHub-flavoured Markdown, with tables, task lists, alerts, footnotes,
 
 Drafts live only in the open page. Leaving one asks first.
 
-**Revisions and conflicts.** Every save adds a revision. If someone else saved first, Cellar shows their version beside your draft and you choose which to keep. **Revision history** compares revisions and undoes the last one.
+**Revisions and conflicts.** Every save adds a revision. If someone else saved first, Cellar shows their version beside your draft and you choose which to keep. **Revision history** compares revisions and undoes the last one. On an earlier revision, **Restore this revision** saves it again as a new one, in projects and in Global.
 
 **Superseded entries.** Choose **Mark as historical** on a document, canvas, note, finding or decision that no longer holds, and optionally say which entry replaces it. Agents stop receiving it as context, but it stays searchable and shows that it is historical. **Mark as current** brings it back.
 

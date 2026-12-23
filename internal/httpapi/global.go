@@ -59,6 +59,16 @@ func (a *api) restoreGlobal(w http.ResponseWriter, r *http.Request, p core.Princ
 	a.setGlobalRemoved(w, r, p, a.svc.RestoreGlobal)
 }
 
+func (a *api) restoreGlobalRevision(w http.ResponseWriter, r *http.Request, p core.Principal) {
+	var in restoreRevisionIn
+	if !a.decode(w, r, &in) {
+		return
+	}
+	e, err := a.svc.RestoreGlobalRevision(r.Context(), p, r.PathValue("entry"),
+		r.Header.Get("Idempotency-Key"), in.ExpectedRevision, in.Revision)
+	a.respond(w, r, http.StatusCreated, e, err)
+}
+
 func (a *api) setGlobalRemoved(w http.ResponseWriter, r *http.Request, p core.Principal,
 	fn func(context.Context, core.Principal, string, string, int) (core.GlobalEntry, error)) {
 	var in struct {

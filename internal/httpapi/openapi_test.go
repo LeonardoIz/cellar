@@ -511,6 +511,9 @@ func TestOpenAPIConformance(t *testing.T) {
 	e.expect(404, "GET", "/api/v1/projects/missing/citations/outdated", client, nil)
 	e.expect(403, "POST", objs+"/"+docID+"/undo", client, map[string]any{"expected_revision": 2})
 	e.expect(201, "POST", objs+"/"+docID+"/undo", owner, map[string]any{"expected_revision": 2})
+	e.expect(201, "POST", objs+"/"+docID+"/restore", client, map[string]any{"expected_revision": 3, "revision": 2})
+	e.expect(400, "POST", objs+"/"+docID+"/restore", client, map[string]any{"expected_revision": 4, "revision": 9})
+	e.expect(409, "POST", objs+"/"+docID+"/restore", client, map[string]any{"expected_revision": 3, "revision": 1})
 	e.expect(200, "GET", p+"/history", owner, nil)
 	e.expect(403, "GET", p+"/history", client, nil)
 
@@ -707,6 +710,9 @@ func TestOpenAPIConformance(t *testing.T) {
 	e.expect(200, "GET", gp+"/revisions", owner, nil)
 	e.expect(201, "POST", gp+"/restore", owner, map[string]any{"expected_revision": 3})
 	e.expect(409, "POST", gp+"/restore", owner, map[string]any{"expected_revision": 4})
+	e.expect(201, "POST", gp+"/restore-revision", owner, map[string]any{"expected_revision": 4, "revision": 1})
+	e.expect(400, "POST", gp+"/restore-revision", owner, map[string]any{"expected_revision": 5, "revision": 3})
+	e.expect(403, "POST", gp+"/restore-revision", client, map[string]any{"expected_revision": 5, "revision": 1})
 	e.expect(204, "PUT", level, owner, map[string]string{"access": "projects"})
 	e.expect(403, "GET", gp, client, nil)
 	if search := e.expect(200, "GET", p+"/search?q=Spanish", owner, nil).body["results"].([]any); len(search) != 0 {

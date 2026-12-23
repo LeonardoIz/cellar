@@ -220,7 +220,7 @@ func TestHandoffWorkflow(t *testing.T) {
 		t.Fatalf("discover %+v", found)
 	}
 	ok(t, a, "discover", map[string]any{}, &found)
-	if len(found.Operations) != 43 { // eight content, four skill, three project, four trash and log, two revision, seven global, eight artifact and seven document operations
+	if len(found.Operations) != 45 { // eight content, four skill, three project, four trash and log, three revision, eight global, eight artifact and seven document operations
 		t.Fatalf("catalog %+v", found)
 	}
 	var desc struct {
@@ -496,7 +496,7 @@ func TestCatalogCompatibility(t *testing.T) {
 	// The baseline lists the five content operations; later modules may only add entries.
 	var found struct{ Operations []map[string]any }
 	ok(t, a, "discover", map[string]any{}, &found)
-	added := []string{"citations.list", "citations.outdated", "objects.delete", "trash.list", "trash.restore", "log.list", "log.revert", "projects.create", "projects.update", "projects.delete", "artifacts.delete", "revisions.undo", "global.remove", "global.restore", "global.revisions",
+	added := []string{"citations.list", "citations.outdated", "objects.delete", "trash.list", "trash.restore", "log.list", "log.revert", "projects.create", "projects.update", "projects.delete", "artifacts.delete", "revisions.undo", "objects.restore_revision", "global.restore_revision", "global.remove", "global.restore", "global.revisions",
 		"artifacts.export", "artifacts.get", "artifacts.grant", "artifacts.list", "artifacts.page", "artifacts.upload", "artifacts.write", "revisions.list",
 		"canvases.apply", "canvases.create", "canvases.list", "canvases.read", "documents.create", "documents.update", "memory.update", "global.list", "global.read", "global.record", "global.update",
 		"skills.list", "skills.read", "skills.record", "skills.update"}
@@ -568,6 +568,12 @@ func TestFullAccessOverMCP(t *testing.T) {
 		}
 	}
 
+	var back core.Object
+	ok(t, a, "execute", exec("objects.restore_revision", map[string]any{"project": "lab-2", "object_id": obj.ID, "expected_revision": 3, "revision": 1}), &back)
+	if back.Revision != 4 || back.Removed || back.Title != "Wrong" {
+		t.Fatalf("restored revision: %+v", back)
+	}
+
 	var g core.GlobalEntry
 	ok(t, a, "execute", exec("global.record", map[string]any{"kind": "finding", "title": "Stale"}), &g)
 	ok(t, a, "execute", exec("global.remove", map[string]any{"entry_id": g.ID, "expected_revision": 1}), nil)
@@ -581,6 +587,11 @@ func TestFullAccessOverMCP(t *testing.T) {
 	ok(t, a, "execute", exec("global.restore", map[string]any{"entry_id": g.ID, "expected_revision": 2}), nil)
 	if ok(t, a, "execute", exec("global.revisions", map[string]any{"entry_id": g.ID}), &list); len(list.Revisions) != 3 {
 		t.Fatalf("revisions: %+v", list.Revisions)
+	}
+	ok(t, a, "execute", exec("global.update", map[string]any{"entry_id": g.ID, "expected_revision": 3, "title": "Fresh", "body": "x"}), nil)
+	ok(t, a, "execute", exec("global.restore_revision", map[string]any{"entry_id": g.ID, "expected_revision": 4, "revision": 1}), &g)
+	if g.Revision != 5 || g.Title != "Stale" {
+		t.Fatalf("restored global revision: %+v", g)
 	}
 
 	fails(t, a, "execute", exec("projects.delete", map[string]any{"project": "lab-2"}), "invalid:")

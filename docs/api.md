@@ -18,7 +18,7 @@ curl -sS https://cellar.example.org/api/v1/projects/harbor-survey/search?q=gauge
 
 An entry of a project is an *object* of type `document`, `note`, `finding`, `decision`, `handoff` or `skill`. A `note` is private to the owner. Documents and notes have the format `markdown` or `canvas`, fixed when they are created. Global entries are separate, under `/api/v1/global`.
 
-Every change adds an immutable revision, numbered from 1. Undoing and deleting also add one.
+Every change adds an immutable revision, numbered from 1. Undoing and deleting also add one. `POST …/objects/{object}/restore` with `expected_revision` and `revision` saves an earlier revision again as a new one, with its title, body, fields and references as they were; for global entries it is `POST /api/v1/global/entries/{entry}/restore-revision`.
 
 - **Conflicts.** An update sends `expected_revision`, the last revision it saw. If the object changed since, the answer is `409` with `error.current_revision`.
 - **Handoffs.** `status` set to `done` in `fields` closes one, and context leaves it out. An update replaces every field, so send it again to keep a handoff closed.

@@ -341,7 +341,7 @@ async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
     globals.push(g);
     return written(gfull(g));
   }
-  const gm = path.match(/^\/global\/entries(?:\/([^/]+))?(\/revisions|\/remove|\/restore)?$/);
+  const gm = path.match(/^\/global\/entries(?:\/([^/]+))?(\/revisions|\/remove|\/restore-revision|\/restore)?$/);
   if (gm && !gm[1]) {
     const all = url.searchParams.get("include_removed") === "true";
     return json(200, { entries: globals.filter((g) => all || !g.revs.at(-1)!.removed).map((g) => gsum(g)) });
@@ -359,6 +359,10 @@ async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
     const last = g.revs.at(-1)!;
     const { expected_revision, title, description, body: text } = body as { expected_revision: number; title: string; description?: string; body: string };
     if (expected_revision !== cur) return json(409, { error: { code: "conflict", message: `conflict: expected revision ${expected_revision}, current is ${cur} by ${last.author.name}`, current_revision: cur } });
+    if (gm[2] === "/restore-revision") {
+      g.revs.push({ ...g.revs[(body as { revision: number }).revision - 1], action: "update", author: owner, created_at: t(52) });
+      return written(gfull(g));
+    }
     const remove = gm[2] === "/remove";
     if (gm[2] !== "/revisions" && !!last.removed === remove) return json(409, { error: { code: "conflict", message: `conflict: the entry is already ${remove ? "removed" : "present"}`, current_revision: cur } });
     if (gm[2] === "/revisions" && last.removed) return json(409, { error: { code: "conflict", message: "conflict: the entry is removed, restore it first", current_revision: cur } });
@@ -607,6 +611,19 @@ async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
       if (content === null) return json(404, { error: { code: "not_found", message: `not found: section "${name}" in revision ${n}` } });
       return json(200, { object_id: o.id, title: r.title, section: url.searchParams.get("name"), revision: n, current_revision: o.revs.length, content });
     }
+    case "/restore": {
+      const b = body as { expected_revision: number; revision: number };
+      const cur = o.revs.length;
+      if (conflictOnce) {
+        conflictOnce = false;
+        o.revs.push(rev(cur + 1, "Replace gauge G-7 by April", { author: clientA, created_at: t(30) }));
+      }
+      if (b.expected_revision !== o.revs.length) {
+        return json(409, { error: { code: "conflict", message: `conflict: expected revision ${cur} but the object is at revision ${o.revs.length} by Client A`, current_revision: o.revs.length } });
+      }
+      o.revs.push({ ...o.revs[b.revision - 1], revision: cur + 1, action: "update", undoes: undefined, author: owner, created_at: t(41) });
+      return written(full(o, o.revs[cur]));
+    }
     case "/delete": {
       const n = o.revs.length;
       if (conflictOnce) {
@@ -844,6 +861,58 @@ test("undo needs confirmation, sends expected_revision and shows the result", as
   expect(await screen.findByText("r3 of r3")).toBeTruthy();
   // The result stays visible once the new revision has loaded.
   expect(screen.getByRole("status").textContent).toBe("Undid r2. r3 is now current.");
+});
+
+test("an earlier revision is restored as a new one, which is shown with a message", async () => {
+  const user = await signIn();
+  await openChange(user, /Tide gauge review/);
+  await openHistory(user);
+  expect(screen.queryByRole("button", { name: "Restore this revision" })).toBeNull(); // the current one
+  await user.click(within(detailPane()).getByRole("button", { name: "r1 created" }));
+  await user.click(await screen.findByRole("button", { name: "Restore this revision" }));
+  expect(await screen.findByText("r3 of r3")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toBe("r1 restored as r3.");
+  const post = calls.find((c) => c.method === "POST")!;
+  expect(post.path).toBe("/projects/p1/objects/report/restore");
+  expect(post.body).toEqual({ expected_revision: 2, revision: 1 });
+  expect(post.headers["Idempotency-Key"]).toMatch(/^ui-restore-/);
+  expect(screen.queryByRole("button", { name: "Restore this revision" })).toBeNull();
+});
+
+test("an earlier revision is not restored over a change that came first", async () => {
+  const user = await signIn();
+  await openChange(user, /Tide gauge review/);
+  await openHistory(user);
+  await user.click(within(detailPane()).getByRole("button", { name: "r1 created" }));
+  conflictOnce = true;
+  await user.click(await screen.findByRole("button", { name: "Restore this revision" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Another change came first");
+  await user.click(screen.getByRole("button", { name: "Load latest revision" }));
+  expect(await screen.findByText("r3 of r3")).toBeTruthy();
+  expect(screen.queryByText(/restored as/)).toBeNull();
+});
+
+test("an entry in the trash offers no revision to restore", async () => {
+  const user = await signIn();
+  await openChange(user, /Replace gauge G-7/);
+  await openHistory(user);
+  await user.click(await screen.findByRole("button", { name: "r1 created" }));
+  expect(await screen.findByText(/Earlier revision/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Restore this revision" })).toBeNull();
+});
+
+test("an earlier revision of a global entry is restored as a new one", async () => {
+  seedGlobal();
+  globals[0].revs.push({ ...globals[0].revs.at(-1)!, title: "Search remotely" });
+  const n = globals[0].revs.length;
+  history.replaceState(null, "", `/#/global/${GLOBAL_ID}/r1`);
+  const user = await signIn();
+  await user.click(await screen.findByRole("button", { name: "Restore this revision" }));
+  expect(await screen.findByText(`r1 restored as r${n + 1}.`)).toBeTruthy();
+  expect(await screen.findByText(`r${n + 1} of r${n + 1}`)).toBeTruthy();
+  const post = calls.find((c) => c.method === "POST")!;
+  expect(post.path).toBe(`/global/entries/${GLOBAL_ID}/restore-revision`);
+  expect(post.body).toEqual({ expected_revision: n, revision: 1 });
 });
 
 test("switching objects quickly offers only the new object's actions, which work on the first click", async () => {

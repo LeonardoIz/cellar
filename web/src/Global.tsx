@@ -4,7 +4,7 @@ import { ApiError, type Api, type GlobalEntry, type GlobalKind, type GlobalSumma
 import { Go, Row } from "./Row";
 import { frontmatter, Markdown } from "./markdown";
 import { MarkdownField, Modes, Outline, readingTime, saveShortcut, TitleField, WritingHelp } from "./Prose";
-import { Back, dateTimeFormat, descriptionProblem, Icon, PAGES_HELP, WhenToUse, Loaded, NewMenu, message, textProblem, useLoad, typeIcon, useRefresh, When } from "./ui";
+import { Back, dateTimeFormat, descriptionProblem, EarlierRevision, Icon, PAGES_HELP, WhenToUse, Loaded, NewMenu, message, textProblem, useLoad, typeIcon, useRefresh, When } from "./ui";
 
 const KINDS: [GlobalKind, string, string, string][] = [
   ["context", "Context", "Standing context and instructions every agent can start from.", "For every agent"],
@@ -34,7 +34,8 @@ const deletable = (e: GlobalSummary): Deletable => ({ id: e.entry_id, revision: 
 // Global memory: entries that belong to no project, grouped by kind. Only the owner writes; every write names the
 // revision it replaces, so a change made elsewhere meanwhile is never overwritten.
 export function GlobalMemory(props: Props) {
-  return props.entry ? <GlobalDetail key={JSON.stringify([props.entry, props.revision])} {...props} /> : <GlobalList {...props} />;
+  const flash = useRef(""); // a message for the entry view that opens next
+  return props.entry ? <GlobalDetail key={JSON.stringify([props.entry, props.revision])} flash={flash} {...props} /> : <GlobalList {...props} />;
 }
 
 function Scope({ accessHref, onAccess }: Pick<Props, "accessHref" | "onAccess">) {
@@ -126,8 +127,8 @@ function GlobalList(props: Props) {
   );
 }
 
-function GlobalDetail(props: Props) {
-  const { api, entry, revision, refresh, href, onOpen, onDirty, onDeleted } = props;
+function GlobalDetail(props: Props & { flash: { current: string } }) {
+  const { api, entry, revision, refresh, href, onOpen, onDirty, onDeleted, flash } = props;
   const x = useLoad(() => api<GlobalEntry>(entryPath(entry, revision ? `?revision=${revision}` : "")), [api, entry, revision], true);
   const revs = useLoad(() => api<{ revisions: GlobalSummary[] }>(entryPath(entry, "/revisions")).then((r) => r.revisions ?? []), [api, entry]);
   useRefresh(refresh, x.reload);
@@ -138,7 +139,8 @@ function GlobalDetail(props: Props) {
   const [editBase, setEditBase] = useState<GlobalEntry | null>(null);
   const [mode, setMode] = useState<"read" | "edit">("read");
   const [dirty, setDirty] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState(() => flash.current);
+  useEffect(() => void (flash.current = ""), [flash]);
   const [reuseError, setReuseError] = useState("");
   const markDirty = useCallback((d: boolean) => (setDirty(d), onDirty(d)), [onDirty]);
   const reload = () => (x.reload(), revs.reload());
@@ -156,22 +158,6 @@ function GlobalDetail(props: Props) {
       setNotice("Restored. Clients with access to Global see it again.");
       if (revision) onOpen(e.id);
       else reload();
-    } catch (err) {
-      setReuseError(message(err));
-      reload();
-    }
-  }
-
-  // Undoes whatever came after an old revision by saving its text as the newest one.
-  async function reuse(e: GlobalEntry) {
-    setReuseError("");
-    try {
-      const saved = await api<GlobalEntry>(`/global/entries/${encodeURIComponent(e.id)}/revisions`, {
-        method: "POST",
-        body: { expected_revision: e.current_revision, title: e.title, body: e.body, ...(e.description ? { description: e.description } : {}) },
-        headers: { "Idempotency-Key": `ui-reuse-${e.id}-${e.revision}-${e.current_revision}` },
-      });
-      onOpen(saved.id);
     } catch (err) {
       setReuseError(message(err));
       reload();
@@ -228,10 +214,20 @@ function GlobalDetail(props: Props) {
                 <>
                   {editBase && dirty && <p className="note" role="status">You have an unsaved draft of this entry. Choose Edit to continue it.</p>}
                   {!current && (
-                    <p className="note row">
-                      <span className="flex">Earlier revision. The current revision is r{e.current_revision}.</span>
-                      {!revs.data?.at(-1)?.removed && <button className="link strong" onClick={() => void reuse(e)}>Use r{e.revision} again</button>}
-                    </p>
+                    <EarlierRevision
+                      current={e.current_revision}
+                      // Not for a removal, nor while the entry is in the trash.
+                      restore={dirty || e.removed || !revs.data || revs.data.at(-1)?.removed ? undefined : async () => {
+                        const saved = await api<GlobalEntry>(entryPath(e.id, "/restore-revision"), {
+                          method: "POST",
+                          body: { expected_revision: e.current_revision, revision: e.revision },
+                          headers: { "Idempotency-Key": `ui-restore-${crypto.randomUUID()}` },
+                        });
+                        return saved.revision;
+                      }}
+                      onRestored={(n) => ((flash.current = `r${e.revision} restored as r${n}.`), onOpen(e.id))}
+                      onLatest={reload}
+                    />
                   )}
                   {reuseError && <p role="alert" className="error">{reuseError}</p>}
                   {e.removed && current && (

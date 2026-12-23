@@ -7,6 +7,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor v
 - Documents, canvases, notes, findings and decisions can be marked as historical, optionally naming the entry that replaces them. Agents no longer receive them as context, and they stay searchable and flagged. Over MCP, `memory.update` and `documents.update` accept `historical` and `replaced_by`; in the API, they are the fields `status` and `replaced_by`.
 - A bundle of a project with historical entries cannot be imported by 0.3.0 or earlier.
 - **Outdated citations**, in a project, lists the references to older revisions and pins the current one. Over MCP it is `citations.outdated`, and in the API `GET …/citations/outdated`.
+- **Restore this revision**, on an earlier revision of an entry or a global entry, saves it again as a new one. Over MCP it is `objects.restore_revision` and `global.restore_revision`, and in the API `POST …/objects/{object}/restore` and `POST …/global/entries/{entry}/restore-revision`.
 
 ## 0.3.0 - 2026-12-23
 
