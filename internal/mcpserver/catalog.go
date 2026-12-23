@@ -88,7 +88,7 @@ type recordIn struct {
 	Project        string          `json:"project" jsonschema:"project slug or ID"`
 	Title          string          `json:"title" jsonschema:"the statement itself, 1 to 200 characters"`
 	Body           string          `json:"body,omitempty" jsonschema:"optional Markdown detail, at most 256 KiB"`
-	References     []core.RefInput `json:"references,omitempty" jsonschema:"evidence: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50"`
+	References     []core.RefInput `json:"references,omitempty" jsonschema:"evidence, of this project or another: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50"`
 	IdempotencyKey string          `json:"idempotency_key,omitempty" jsonschema:"retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters"`
 }
 
@@ -98,7 +98,7 @@ type handoffIn struct {
 	NextAction     string          `json:"next_action" jsonschema:"the next concrete step"`
 	Progress       string          `json:"progress,omitempty" jsonschema:"what is already done"`
 	Body           string          `json:"body,omitempty" jsonschema:"optional Markdown detail"`
-	References     []core.RefInput `json:"references,omitempty" jsonschema:"evidence: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50"`
+	References     []core.RefInput `json:"references,omitempty" jsonschema:"evidence, of this project or another: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50"`
 	IdempotencyKey string          `json:"idempotency_key,omitempty" jsonschema:"retrying with the same key returns the original result instead of writing twice"`
 }
 
@@ -161,6 +161,19 @@ type projectsOut struct {
 type objectsOut struct {
 	Objects []core.Change `json:"objects"`
 	// NextAfter is set when more objects remain.
+	NextAfter string `json:"next_after,omitempty"`
+}
+
+type citationsIn struct {
+	Project  string `json:"project" jsonschema:"project slug or ID of the object"`
+	ObjectID string `json:"object_id" jsonschema:"object ID"`
+	After    string `json:"after,omitempty" jsonschema:"object ID to continue after; pass next_after from the previous page"`
+	Limit    int    `json:"limit,omitempty" jsonschema:"1 to 200, default 50"`
+}
+
+type citationsOut struct {
+	Citations []core.Citation `json:"citations"`
+	// NextAfter is set when more citations remain.
 	NextAfter string `json:"next_after,omitempty"`
 }
 
@@ -246,6 +259,11 @@ func catalog(svc *core.Service) []registry.Operation {
 			func(ctx context.Context, p core.Principal, in listObjectsIn) (objectsOut, error) {
 				list, next, err := documents.ListPage(ctx, svc, p, in.Project, core.ListOptions{Type: in.Type, After: in.After, Limit: in.Limit})
 				return objectsOut{list, next}, err
+			}),
+		registry.New(read("citations.list", "List the entries, of any project, whose current revision cites an object, in pages. project_id and project_slug name another project; outdated says the object changed since.", registry.PermObjectsRead),
+			func(ctx context.Context, p core.Principal, in citationsIn) (citationsOut, error) {
+				list, next, err := documents.Citations(ctx, svc, p, in.Project, in.ObjectID, in.After, in.Limit)
+				return citationsOut{list, next}, err
 			}),
 		registry.New(write("objects.delete", "Move an object at expected_revision to the trash, where trash.restore brings it back for 30 days. Only when the user asked for it. Needs full access."),
 			func(ctx context.Context, p core.Principal, in objectDeleteIn) (objectDeletedOut, error) {

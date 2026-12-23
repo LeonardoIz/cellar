@@ -220,7 +220,7 @@ func TestHandoffWorkflow(t *testing.T) {
 		t.Fatalf("discover %+v", found)
 	}
 	ok(t, a, "discover", map[string]any{}, &found)
-	if len(found.Operations) != 41 { // six content, four skill, three project, four trash and log, two revision, seven global, eight artifact and seven document operations
+	if len(found.Operations) != 42 { // seven content, four skill, three project, four trash and log, two revision, seven global, eight artifact and seven document operations
 		t.Fatalf("catalog %+v", found)
 	}
 	var desc struct {
@@ -496,7 +496,7 @@ func TestCatalogCompatibility(t *testing.T) {
 	// The baseline lists the five content operations; later modules may only add entries.
 	var found struct{ Operations []map[string]any }
 	ok(t, a, "discover", map[string]any{}, &found)
-	added := []string{"objects.delete", "trash.list", "trash.restore", "log.list", "log.revert", "projects.create", "projects.update", "projects.delete", "artifacts.delete", "revisions.undo", "global.remove", "global.restore", "global.revisions",
+	added := []string{"citations.list", "objects.delete", "trash.list", "trash.restore", "log.list", "log.revert", "projects.create", "projects.update", "projects.delete", "artifacts.delete", "revisions.undo", "global.remove", "global.restore", "global.revisions",
 		"artifacts.export", "artifacts.get", "artifacts.grant", "artifacts.list", "artifacts.page", "artifacts.upload", "artifacts.write", "revisions.list",
 		"canvases.apply", "canvases.create", "canvases.list", "canvases.read", "documents.create", "documents.update", "memory.update", "global.list", "global.read", "global.record", "global.update",
 		"skills.list", "skills.read", "skills.record", "skills.update"}

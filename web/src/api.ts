@@ -46,7 +46,11 @@ export type Reference = {
   outdated: boolean;
   removed: boolean;
   purged?: boolean; // deleted for good: only the title is left
-};
+} & Foreign;
+// The project at the other end of a reference, absent when it is the same one. A project deleted for good has no slug.
+export type Foreign = { project_id?: string; project?: string; project_slug?: string };
+// GET /objects/{id}/citations: an entry whose current revision cites this one.
+export type Citation = { object_id: string; type: string; format: Format; title: string; revision: number; cited_revision: number; outdated: boolean } & Foreign;
 export type CellarObject = {
   id: string;
   type: string;

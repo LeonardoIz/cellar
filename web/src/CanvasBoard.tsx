@@ -1,11 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
-import { p, type Api, type Artifact, type ArtifactPreview, type Change } from "./api";
+import { p, type Api, type Artifact, type ArtifactPreview, type Change, type Project } from "./api";
+import { ProjectSelect } from "./References";
 import * as M from "./canvasModel";
 import type { El } from "./canvasModel";
 import { Loaded, message, TypeTag, useLoad } from "./ui";
 
 // What a card shows about the entry it cites. Unknown when the server did not resolve it (no access, not saved yet).
-export type CardInfo = { title: string; type: string; current_revision: number; removed?: boolean };
+export type CardInfo = { title: string; type: string; current_revision: number; removed?: boolean; project?: string }; // project: the name of another one
 
 type Props = {
   api: Api;
@@ -283,7 +284,7 @@ function Item({ e, byId, info, api, projectId, head }: { e: El; byId: Map<string
     case "card": {
       const outdated = info && info.current_revision > (e.revision ?? 0);
       const meta = info
-        ? [`${TYPE_NAME[info.type] ?? info.type} r${e.revision ?? info.current_revision}`, e.section && `§ ${e.section}`, info.removed ? "Removed" : outdated && `Newer r${info.current_revision}`].filter(Boolean).join(", ")
+        ? [`${TYPE_NAME[info.type] ?? info.type} r${e.revision ?? info.current_revision}`, e.section && `§ ${e.section}`, info.project && `in ${info.project}`, info.removed ? "Removed" : outdated && `Newer r${info.current_revision}`].filter(Boolean).join(", ")
         : "Not available";
       return (
         <>
@@ -446,7 +447,7 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
     if (!clip.length || window.getSelection()?.toString()) return; // text selected on the page is copied as usual
     e.preventDefault();
     const cards = Object.fromEntries(clip.flatMap((x) => { const info = x.kind === "card" && cardInfo(x); return info ? [[x.object_id!, info]] : []; }));
-    e.clipboardData.setData(CLIP, JSON.stringify({ project: projectId, cards, elements: clip.map(M.clean) }));
+    e.clipboardData.setData(CLIP, JSON.stringify({ site: location.origin, project: projectId, cards, elements: clip.map(M.clean) }));
     e.clipboardData.setData("text/plain", clip.map((x) => x.text?.trim()).filter(Boolean).join("\n\n"));
     pastes.current = 0;
     if (e.type === "cut") return del();
@@ -481,10 +482,10 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
     const clip = M.pick(elements, selected);
     if (clip.length) insert(clip, 24, 24, "Duplicated");
   }
-  // Pasted elements land beside the original while it is on screen, else in the middle of the view. Entries and images
-  // of another project, private notes on a shared canvas and the canvas itself cannot be cited, so they are left out.
+  // Pasted elements land beside the original while it is on screen, else in the middle of the view. Images
+  // of another project, entries of another Cellar, private notes on a shared canvas and the canvas itself cannot be used, so they are left out.
   function paste(raw: string) {
-    let data: { project?: unknown; cards?: Record<string, CardInfo>; elements?: unknown } | null = null;
+    let data: { site?: unknown; project?: unknown; cards?: Record<string, CardInfo>; elements?: unknown } | null = null;
     try {
       data = JSON.parse(raw);
     } catch {
@@ -494,12 +495,13 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
     if (!data || !all) return setNote("The clipboard has no canvas elements that can be pasted.");
     const known = (e: El): CardInfo | undefined => {
       const x = data.cards && Object.hasOwn(data.cards, e.object_id!) ? data.cards[e.object_id!] : undefined;
-      return x && typeof x.title === "string" && typeof x.type === "string" && typeof x.current_revision === "number" ? { title: x.title, type: x.type, current_revision: x.current_revision, removed: !!x.removed } : undefined;
+      return x && typeof x.title === "string" && typeof x.type === "string" && typeof x.current_revision === "number" ? { title: x.title, type: x.type, current_revision: x.current_revision, removed: !!x.removed, project: data.project === projectId && typeof x.project === "string" ? x.project : undefined } : undefined; // the server names it on saving
     };
     const fits = (e: El) => {
       if (e.kind === "image") return data.project === projectId;
       if (e.kind !== "card") return true;
-      return data.project === projectId && !!picking && e.object_id !== picking.selfId && (picking.canvasType === "note" || (known(e) ?? cardInfo(e))?.type !== "note");
+      if (data.project !== projectId && (data.site !== location.origin || !known(e))) return false;
+      return !!picking && e.object_id !== picking.selfId && (picking.canvasType === "note" || (known(e) ?? cardInfo(e))?.type !== "note");
     };
     const clip = M.remove(all, all.filter((e) => !fits(e)).map((e) => e.id));
     const left = all.filter((e) => !fits(e)).length;
@@ -942,10 +944,10 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
             selfId={picking.selfId}
             canvasType={picking.canvasType}
             onClose={() => setMenu(null)}
-            onPick={(c) => {
+            onPick={(c, project) => {
               if (M.citations([...elements, { id: "x", kind: "card", object_id: c.object_id, revision: c.revision }]) > M.LIMITS.cards)
                 return setNote(`Cards may cite at most ${M.LIMITS.cards} distinct revisions.`);
-              picking.onCardInfo(c.object_id, { title: c.title, type: c.type, current_revision: c.revision });
+              picking.onCardInfo(c.object_id, { title: c.title, type: c.type, current_revision: c.revision, project });
               const at = center();
               add(M.make("card", at.x, at.y, { object_id: c.object_id, revision: c.revision }));
             }}
@@ -1009,7 +1011,7 @@ function Inspector({ els, info, textBox, onPatch, onDelete, onUngroup, arrangeab
       <h2>{one ? M.NAME[one.kind] : `${els.length} elements`}</h2>
       {one?.kind === "card" && (
         <p className="small">
-          {info ? <><strong>{info.title}</strong> <TypeTag type={info.type} /></> : <span className="muted">This entry is not available.</span>}
+          {info ? <><strong>{info.title}</strong> <TypeTag type={info.type} />{info.project && <> <span className="muted">in {info.project}</span></>}</> : <span className="muted">This entry is not available.</span>}
           <br />
           <span className="muted">Pinned to r{one.revision}{one.section ? `, § ${one.section}` : ""}.</span>
           {info && !info.removed && info.current_revision > (one.revision ?? 0) && (
@@ -1088,7 +1090,9 @@ function Inspector({ els, info, textBox, onPatch, onDelete, onUngroup, arrangeab
 }
 
 // Entries this canvas may cite: never itself, removed entries, or a private note from a shared canvas.
-function CardPicker({ api, projectId, selfId, canvasType, onPick, onClose }: { api: Api; projectId: string; selfId: string; canvasType: string; onPick: (c: Change) => void; onClose: () => void }) {
+function CardPicker({ api, projectId: here, selfId, canvasType, onPick, onClose }: { api: Api; projectId: string; selfId: string; canvasType: string; onPick: (c: Change, project?: string) => void; onClose: () => void }) {
+  const [project, setProject] = useState<Project | null>(null); // null: this one
+  const projectId = project?.id ?? here;
   const list = useLoad(() => api<{ objects: Change[] }>(p(projectId, "/objects")).then((r) => r.objects), [api, projectId]);
   const [q, setQ] = useState("");
   return (
@@ -1097,6 +1101,7 @@ function CardPicker({ api, projectId, selfId, canvasType, onPick, onClose }: { a
         <h2>Cite an entry</h2>
         <button type="button" className="link" onClick={onClose}>Close</button>
       </div>
+      <ProjectSelect api={api} id="card-project" value={projectId} onChange={setProject} />
       <input aria-label="Filter entries" placeholder="Filter by title" value={q} autoFocus onChange={(e) => setQ(e.target.value)} />
       <Loaded state={list} what="entries">
         {(all) => {
@@ -1105,7 +1110,7 @@ function CardPicker({ api, projectId, selfId, canvasType, onPick, onClose }: { a
             <ul className="lines picker">
               {rows.map((c) => (
                 <li key={c.object_id}>
-                  <button type="button" className="quiet" onClick={() => onPick(c)}>
+                  <button type="button" className="quiet" onClick={() => onPick(c, projectId === here ? undefined : project!.name)}>
                     <span className="flex">{c.title}</span>
                     <TypeTag type={c.type} format={c.format} />
                     <small className="muted">r{c.revision}</small>

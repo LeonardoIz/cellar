@@ -81,8 +81,10 @@ function sectionOf(body: string, name: string) {
 // Resolves write references as the server does, including its validation errors.
 function resolveRefs(store: Record<string, Obj>, srcType: string, refs: { object_id: string; revision?: number; section?: string }[] = []) {
   return refs.map((r, i) => {
-    const target = store[r.object_id];
-    if (!target) throw `reference ${i + 1}: object not found in this project`;
+    const [pid, home] = Object.entries(byProject).find(([, s]) => s[r.object_id]) ?? [];
+    const target = home?.[r.object_id];
+    if (!target) throw `reference ${i + 1}: object not found`;
+    const other = home !== store && projects.find((x) => x.id === pid);
     if (target.type === "note" && srcType !== "note") throw `reference ${i + 1}: private notes can only be cited by notes`;
     const n = r.revision || target.revs.length;
     const tr = target.revs[n - 1];
@@ -90,7 +92,7 @@ function resolveRefs(store: Record<string, Obj>, srcType: string, refs: { object
     if (tr.removed) throw `reference ${i + 1}: revision ${n} is a removal`;
     if (r.section && sectionOf(tr.body, r.section) === null) throw `reference ${i + 1}: section "${r.section}" not found in revision ${n}`;
     const cur = target.revs.length;
-    return { object_id: target.id, type: target.type, title: tr.title, ...(r.section ? { section: r.section } : {}), cited_revision: n, current_revision: cur, outdated: n < cur, removed: target.revs[cur - 1].removed };
+    return { object_id: target.id, type: target.type, title: tr.title, ...(r.section ? { section: r.section } : {}), cited_revision: n, current_revision: cur, outdated: n < cur, removed: target.revs[cur - 1].removed, ...(other && { project_id: other.id, project: other.name, project_slug: other.slug }) };
   });
 }
 
@@ -145,7 +147,16 @@ function seed() {
 }
 
 const summary = (o: Obj, r: Rev) => ({ object_id: o.id, type: o.type, revision: r.revision, action: r.action, undoes: r.undoes, removed: r.removed, format: r.fields.canvas ? "canvas" : "markdown", title: r.title, ...(o.type === "handoff" && r.fields.status === "done" && { closed: true }), author: r.author, created_at: r.created_at });
-const full = (o: Obj, r: Rev) => ({ ...summary(o, r), id: o.id, current_revision: o.revs.length, body: r.body, fields: r.fields, references: r.references });
+const full = (o: Obj, r: Rev) => ({ ...summary(o, r), id: o.id, current_revision: o.revs.length, body: r.body, fields: r.fields, references: r.references, ...(citing(o.id).length && { cited_by: citing(o.id).length }) });
+// Every entry that cites id now, with its project.
+const citing = (id: string) =>
+  Object.entries(byProject).flatMap(([pid, store]) =>
+    Object.values(store).flatMap((x) => {
+      const r = x.revs.at(-1)!;
+      const cites = (r.references as { object_id: string; cited_revision: number; outdated: boolean }[]).find((c) => c.object_id === id);
+      return cites && !r.removed && x.id !== id ? [{ pid, x, r, cites }] : [];
+    }),
+  );
 const invalid = (msg: string) => json(400, { error: { code: "invalid", message: `invalid: ${msg}` } });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -563,6 +574,13 @@ async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
       o.revs.push(rev(cur + 1, b.title || o.revs[cur - 1].title, { author: owner, body: text, fields: { canvas: JSON.stringify({ version: 1, elements: els }) }, references, created_at: t(50 + cur) }));
       return written(view(o.revs[cur]));
     }
+    case "/citations":
+      return json(200, {
+        citations: citing(o.id).map(({ pid, x, r: c, cites }) => {
+          const other = pid !== pm[1] && projects.find((q) => q.id === pid);
+          return { object_id: x.id, type: x.type, format: "markdown", title: c.title, revision: c.revision, cited_revision: cites.cited_revision, outdated: cites.cited_revision < o.revs.length, ...(other && { project_id: other.id, project: other.name, project_slug: other.slug }) };
+        }),
+      });
     case "/section": {
       const name = url.searchParams.get("name")!;
       const content = sectionOf(r.body, name);
@@ -4600,6 +4618,65 @@ test("[[ suggests entries the draft may cite, writes the link, pins it, and the 
   await user.click(within(screen.getByRole("article", { name: "Body" })).getByRole("button", { name: "the review" }));
   expect(await within(detailPane()).findByRole("heading", { level: 1, name: "Tide gauge review" })).toBeTruthy();
   await waitFor(() => expect(location.pathname).toBe("/p/harbor-survey/documents/report/r2"));
+});
+
+test("[[slug: cites an entry of another project; its link, its reference and Cited by lead there and back", async () => {
+  const user = await signIn();
+  await screen.findByRole("heading", { level: 1, name: "Harbor survey" });
+  await newObject(user, "document");
+  await user.type(screen.getByLabelText("Title"), "Weekly");
+  const body = screen.getByRole("textbox", { name: "Body" });
+  await user.type(body, "See [[[[pier");
+  await user.click(await screen.findByRole("option", { name: /pier-repairs:.*Entries of Pier repairs/ }));
+  expect((body as HTMLTextAreaElement).value).toBe("See [[pier-repairs:");
+  await user.type(body, "scour");
+  await screen.findByRole("option", { name: /Pier 4 pilings show scour.*in Pier repairs/ });
+  await user.keyboard("{Enter}");
+  expect((body as HTMLTextAreaElement).value).toBe("See [[pier-repairs:Pier 4 pilings show scour]]");
+  expect(within(screen.getByRole("region", { name: "Pinned references" })).getByText("in Pier repairs")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Create note" }));
+  await within(detailPane()).findByRole("heading", { level: 1, name: "Weekly" });
+  expect(posts().at(-1)!.body).toMatchObject({ references: [{ object_id: "pier", revision: 1 }] });
+
+  await user.click(await within(await screen.findByRole("article", { name: "Body" })).findByRole("button", { name: /Pier 4 pilings/ }));
+  await within(detailPane()).findByRole("heading", { level: 1, name: "Pier 4 pilings show scour" });
+  await waitFor(() => expect(location.pathname).toBe("/p/pier-repairs/memory/pier/r1"));
+  // Cited by names the project of the entry that cites it, and opens it there.
+  await user.click(within(detailPane()).getByText("Cited by"));
+  const list = await within(detailPane()).findByRole("list", { name: "Entries that cite this one" });
+  expect(list.textContent).toContain("in Harbor survey");
+  await user.click(within(list).getByRole("button", { name: "Weekly" }));
+  await within(detailPane()).findByRole("heading", { level: 1, name: "Weekly" });
+  await waitFor(() => expect(location.pathname).toMatch(/^\/p\/harbor-survey\/documents\/new\d+\/r1$/));
+  await user.click(within(detailPane()).getAllByRole("button", { name: /Pier 4 pilings show scour/ })[0]); // Back
+  await within(detailPane()).findByRole("heading", { level: 1, name: "Pier 4 pilings show scour" });
+  await waitFor(() => expect(location.pathname).toBe("/p/pier-repairs/memory/pier/r1"));
+});
+
+test("the reference picker cites from another project, and a cited project in the trash is said so instead of opened", async () => {
+  const user = await signIn();
+  await screen.findByRole("heading", { level: 1, name: "Harbor survey" });
+  await newObject(user, "decision");
+  await user.type(screen.getByLabelText("Title"), "Close the pier");
+  await user.click(screen.getByText("References"));
+  await user.click(screen.getByRole("button", { name: "Add reference" }));
+  await user.selectOptions(await screen.findByLabelText("Project"), "Pier repairs");
+  await waitFor(() => expect(within(screen.getByLabelText("Source")).queryByRole("option", { name: /Pier 4/ })).toBeTruthy());
+  expect(within(screen.getByLabelText("Source")).queryByRole("option", { name: /Tide gauge/ })).toBeNull();
+  await user.selectOptions(screen.getByLabelText("Source"), "pier");
+  await user.click(await screen.findByRole("button", { name: "Pin r1" }));
+  await user.click(screen.getByRole("button", { name: "Create decision" }));
+  await within(detailPane()).findByRole("heading", { level: 1, name: "Close the pier" });
+  expect(within(detailPane()).getByText("in Pier repairs")).toBeTruthy();
+  const ref = byProject.p1[Object.keys(byProject.p1).at(-1)!].revs[0].references[0] as { removed: boolean; project_id: string };
+  expect(ref.project_id).toBe("p2");
+  ref.project_id = "p9"; // as when that project was deleted meanwhile
+  cleanup();
+  history.replaceState(null, "", `/p/harbor-survey/memory/${Object.keys(byProject.p1).at(-1)}/r1`);
+  await signIn();
+  await user.click(await screen.findByRole("button", { name: "Open r1" }));
+  expect(await screen.findByText("The project Pier repairs is in the trash.")).toBeTruthy();
+  expect(within(detailPane()).getByRole("heading", { level: 1, name: "Close the pier" })).toBeTruthy();
 });
 
 test("a private note may link a private note and an unpinned [[link]] renders as text", async () => {

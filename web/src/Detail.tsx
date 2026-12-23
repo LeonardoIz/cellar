@@ -1,21 +1,26 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ApiError, o, type Api, type CellarObject, type Change, type Reference, type Section } from "./api";
+import { ApiError, o, type Api, type CellarObject, type Change, type Citation, type Reference, type Section } from "./api";
 import { CanvasView } from "./Canvas";
 import { DeleteButton, deleteEntry, type Deletable } from "./Delete";
 import { Compare } from "./Compare";
 import { frontmatter, Markdown } from "./markdown";
 import { Attachment } from "./media";
 import { Modes, Outline, readingTime } from "./Prose";
+import type { SectionName } from "./ProjectPane";
+import { linked } from "./References";
 import { dateTimeFormat, describe, Loaded, message, NOUN, TypeTag, useLoad, useRefresh, WhenToUse } from "./ui";
 
 // back: where the Back link returns, when this entry was opened from another entry's reference.
-export type Selection = { objectId: string; revision: number; back?: { to: Selection; title: string } };
+// projectId and section: where it lives, when choosing it may leave the project shown.
+export type Selection = { objectId: string; revision: number; back?: { to: Selection; title: string }; projectId?: string; section?: SectionName };
+export type Follow = Pick<Reference, "object_id" | "type" | "project_id" | "project"> & { revision: number };
 
 type Props = {
   api: Api;
   projectId: string;
   selection: Selection;
   onSelect: (s: Selection) => void;
+  onFollow: (to: Follow, title: string) => void; // opens an entry at the other end of a citation; title names this one on the way back
   onChanged: () => void;
   onDeleted: (gone: Deletable[]) => void;
   onEdit: (latest: CellarObject) => void;
@@ -25,7 +30,7 @@ type Props = {
 };
 
 // Mount one Detail per project and object (App keys it), so nothing from another object survives a switch.
-export function Detail({ api, projectId, selection, onSelect, onChanged, onDeleted, onEdit, refresh, draft, onOpenArtifact }: Props) {
+export function Detail({ api, projectId, selection, onSelect, onFollow, onChanged, onDeleted, onEdit, refresh, draft, onOpenArtifact }: Props) {
   const { objectId, revision } = selection;
   // Another revision of this object keeps the way back.
   const show = (n: number) => onSelect({ objectId, revision: n, back: selection.back });
@@ -135,11 +140,9 @@ export function Detail({ api, projectId, selection, onSelect, onChanged, onDelet
                 wiki={(name, label) => {
                   // Only a pinned reference becomes a way through: the server already checked who may see it.
                   // [[Title|label]] matches the title and shows the label.
-                  const matches = x.references?.filter((r) => r.title === name && !r.purged);
-                  const r = matches?.[0];
-                  if (matches?.some((m) => m.object_id !== r?.object_id || m.cited_revision !== r?.cited_revision)) return null;
+                  const r = linked(x.references, name);
                   return r && (
-                    <button type="button" className="link md-wiki" onClick={() => onSelect({ objectId: r.object_id, revision: r.cited_revision, back: { to: selection, title: x.title } })}>
+                    <button type="button" className="link md-wiki" title={r.project && `In ${r.project}`} onClick={() => onFollow({ ...r, revision: r.cited_revision }, x.title)}>
                       {label}
                     </button>
                   );
@@ -161,12 +164,14 @@ export function Detail({ api, projectId, selection, onSelect, onChanged, onDelet
                       api={api}
                       projectId={projectId}
                       r={r}
-                      onOpen={() => onSelect({ objectId: r.object_id, revision: r.cited_revision, back: { to: selection, title: x.title } })}
+                      onOpen={() => onFollow({ ...r, revision: r.cited_revision }, x.title)}
                     />
                   ))}
                 </ul>
               </section>
             )}
+
+            {!!x.cited_by && <CitedBy key={x.revision} api={api} projectId={projectId} id={x.id} count={x.cited_by} refresh={refresh} onOpen={(c) => onFollow(c, x.title)} />}
 
             <details className="panel history">
               <summary>
@@ -223,7 +228,7 @@ function InTrash({ api, id, onRestored }: { api: Api; id: string; onRestored: ()
   );
 }
 
-type UndoProps = Omit<Props, "selection" | "onEdit" | "refresh" | "onSelect" | "onDeleted"> & { objectId: string; revs: ReturnType<typeof useLoad<Change[]>>; onSelect: (revision: number) => void };
+type UndoProps = Omit<Props, "selection" | "onEdit" | "refresh" | "onSelect" | "onFollow" | "onDeleted"> & { objectId: string; revs: ReturnType<typeof useLoad<Change[]>>; onSelect: (revision: number) => void };
 
 // Marks a handoff as done or opens it again: a new revision that changes nothing else.
 function Finish({ api, projectId, x, onSaved }: { api: Api; projectId: string; x: CellarObject; onSaved: (revision: number) => void }) {
@@ -355,6 +360,44 @@ function Undo({ api, projectId, objectId, revs, onSelect, onChanged }: UndoProps
   );
 }
 
+const MOST = 500; // in one page of citations
+
+// The entries that cite this one now, of any project. Loaded only when opened.
+function CitedBy({ api, projectId, id, count, refresh, onOpen }: { api: Api; projectId: string; id: string; count: number; refresh: number; onOpen: (c: Citation) => void }) {
+  const [open, setOpen] = useState(false);
+  const list = useLoad(() => (open ? api<{ citations: Citation[] }>(o(projectId, id, `/citations?limit=${MOST}`)).then((r) => r.citations) : Promise.resolve(null)), [api, projectId, id, open], true);
+  useRefresh(refresh, list.reload);
+  return (
+    <details className="panel cited-by" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary><span>Cited by</span><small>{count === 1 ? "1 entry" : `${count} entries`}</small></summary>
+      {open && (
+        <Loaded state={{ ...list, data: list.data as Citation[] }} what="citations" empty="Nothing cites it any more.">
+          {(l) => (
+            <>
+              <ul className="lines" aria-label="Entries that cite this one">
+                {l.map((c) => (
+                  <li key={c.object_id} className="line row">
+                    <div className="flex largetext">
+                      <button className="link strong" onClick={() => onOpen(c)}>{c.title}</button>
+                      <small className="parts">
+                        <span><TypeTag type={c.type} format={c.format} /></span>
+                        {c.project && <span>in {c.project}</span>}
+                        <span>Cites r{c.cited_revision}</span>
+                        {c.outdated && <span className="flag">Cites an older revision</span>}
+                      </small>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              {l.length === MOST && count > MOST && <p className="hint">The first {MOST} of {count}.</p>}
+            </>
+          )}
+        </Loaded>
+      )}
+    </details>
+  );
+}
+
 function RefItem({ id, api, projectId, r, onOpen }: { id: string; api: Api; projectId: string; r: Reference; onOpen: () => void }) {
   const [open, setOpen] = useState(false);
   return (
@@ -364,6 +407,7 @@ function RefItem({ id, api, projectId, r, onOpen }: { id: string; api: Api; proj
           <span id={id} className="ref-title">{r.title}</span>
           <small className="parts">
             <span><TypeTag type={r.type} /></span>
+            {r.project && <span>in {r.project}</span>}
             {r.section && <span>§ {r.section}</span>}
             <span>Cited r{r.cited_revision}</span>
             {!r.purged && <span>Current r{r.current_revision}</span>}
@@ -371,7 +415,7 @@ function RefItem({ id, api, projectId, r, onOpen }: { id: string; api: Api; proj
             {r.removed && <span className="flag">{r.purged ? "Deleted for good" : "In the trash"}</span>}
           </small>
         </div>
-        {r.section && !r.purged && (
+        {r.section && !r.purged && !(r.removed && r.project_id) && (
           <button className="secondary small" aria-expanded={open} aria-describedby={id} onClick={() => setOpen(!open)}>
             {open ? "Hide section" : r.outdated ? "Compare section" : "Show section"}
           </button>
@@ -390,8 +434,8 @@ function RefItem({ id, api, projectId, r, onOpen }: { id: string; api: Api; proj
 
 function SectionPane({ api, projectId, r, revision, label }: { api: Api; projectId: string; r: Reference; revision: number; label: string }) {
   const sec = useLoad(
-    () => api<Section>(o(projectId, r.object_id, `/section?name=${encodeURIComponent(r.section!)}&revision=${revision}`)),
-    [api, projectId, r.object_id, r.section, revision],
+    () => api<Section>(o(r.project_id ?? projectId, r.object_id, `/section?name=${encodeURIComponent(r.section!)}&revision=${revision}`)),
+    [api, projectId, r.project_id, r.object_id, r.section, revision],
   );
   return (
     <figure className="panel" aria-label={label}>

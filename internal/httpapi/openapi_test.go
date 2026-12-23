@@ -485,6 +485,9 @@ func TestOpenAPIConformance(t *testing.T) {
 	e.expect(400, "GET", objs+"/"+docID+"?revision=0", client, nil)
 	e.expect(200, "GET", objs+"/"+docID+"/section?name=Findings&revision=1", client, nil)
 	e.expect(404, "GET", objs+"/"+docID+"/section?name=Missing", client, nil)
+	e.expect(200, "GET", objs+"/"+docID+"/citations?limit=1", client, nil)
+	e.expect(400, "GET", objs+"/"+docID+"/citations?limit=0", client, nil)
+	e.expect(404, "GET", objs+"/missing/citations", client, nil)
 
 	upd := e.doKeyed("POST", objs+"/"+docID+"/revisions", client, "doc-2", map[string]any{
 		"expected_revision": 1, "title": "Tide gauge review", "body": "## Findings\n\nGauge G-7 drifts 9 mm per month.",

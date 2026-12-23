@@ -44,6 +44,8 @@ const api = vi.fn(async (path: string, init?: { method?: string; body?: unknown;
     };
   if (path === "/projects/p1/artifacts/png/content?revision=2") return { kind: "image", media_type: "image/png", data: "iVBORw0KGgo=" };
   if (path === "/projects/p1/artifacts/svg/content?revision=1") return { kind: "text", media_type: "text/plain; charset=utf-8", data: "PHN2Zz4=" };
+  if (path === "/projects") return { projects: [{ id: "p1", slug: "harbor", name: "Harbor" }, { id: "p2", slug: "pier", name: "Pier repairs" }] };
+  if (path === "/projects/p2/objects") return { objects: [{ object_id: "scour", type: "finding", revision: 2, title: "Pier scour", removed: false }] };
   if (path === "/projects/p1/objects")
     return {
       objects: [
@@ -354,6 +356,18 @@ test("copy, cut, paste and duplicate make new elements, with the connectors betw
   expect(canvasEls()).toHaveLength(6);
 });
 
+test("a card may cite an entry of another project and names it", async () => {
+  const { user, editor } = await open();
+  await user.click(within(editor).getByRole("button", { name: "Add card" }));
+  const picker = await screen.findByRole("dialog", { name: "Cite an entry" });
+  await user.selectOptions(await within(picker).findByLabelText("Project"), "Pier repairs");
+  await user.click(await within(picker).findByRole("button", { name: /Pier scour/ }));
+  expect(canvasEls().at(-1)!.textContent).toContain("in Pier repairs");
+  await save(user);
+  await screen.findByText("Saved as r2.");
+  expect(posts[0].body.upsert![0]).toMatchObject({ kind: "card", object_id: "scour", revision: 2 });
+});
+
 test("a paste leaves out what this canvas cannot cite, and refuses a malformed clipboard", async () => {
   await open();
   act(() => el("a").focus());
@@ -369,9 +383,12 @@ test("a paste leaves out what this canvas cannot cite, and refuses a malformed c
   paste({ project: "p1", cards, elements });
   expect(canvasEls().map((e) => e.getAttribute("aria-label"))).toEqual(["Sticky note: Alpha", "Shape: Beta", "Card: Tide gauge review", "Sticky note: Alpha"]);
   paste({ project: "elsewhere", cards, elements: [card("c1", "report"), { id: "i", kind: "image", artifact_id: "png", revision: 2 }] });
+  // From another project of the same Cellar the card stays, but its image does not.
+  paste({ site: location.origin, project: "elsewhere", cards, elements: [card("c1", "report"), card("c2", "secret"), { id: "i", kind: "image", artifact_id: "png", revision: 2 }] });
+  expect(canvasEls()).toHaveLength(5);
   paste("{");
   paste({ elements: [{ id: "e", kind: "script" }, null, 3] });
-  expect(canvasEls()).toHaveLength(4);
+  expect(canvasEls()).toHaveLength(5);
   expect(screen.getByText("The clipboard has no canvas elements that can be pasted.")).toBeTruthy();
 });
 

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ApiError, o, p, type Api, type CellarObject, type Change, type Reference } from "./api";
+import { ApiError, o, p, type Api, type CellarObject, type Change, type Reference, type Project } from "./api";
 import { LinkTextarea } from "./LinkTextarea";
 import { MarkdownField, Modes, saveShortcut, TitleField, WritingHelp } from "./Prose";
-import { MAX_REFERENCES, ReferencePicker } from "./References";
+import { foreign, MAX_REFERENCES, ReferencePicker } from "./References";
 import { descriptionProblem, message, NOUN, PAGES_HELP, textProblem } from "./ui";
 
 export type ObjectType = "document" | "note" | "finding" | "decision" | "handoff" | "skill";
@@ -196,11 +196,11 @@ export function Editor({ api, projectId, projectName, target, onDirty, latestRev
   }
 
   // A [[link]] pins the entry's current revision once; one already cited, at any revision, is left as it is.
-  function link(c: Change) {
+  function link(c: Change, from?: Project) {
     setDraft((d) =>
       d.refs.some((r) => r.object_id === c.object_id) || d.refs.length >= MAX_REFERENCES
         ? d
-        : { ...d, refs: [...d.refs, { object_id: c.object_id, type: c.type, title: c.title, cited_revision: c.revision, current_revision: c.revision, outdated: false, removed: false }] },
+        : { ...d, refs: [...d.refs, { object_id: c.object_id, type: c.type, title: c.title, cited_revision: c.revision, current_revision: c.revision, outdated: false, removed: false, ...foreign(from, projectId) }] },
     );
   }
 
@@ -310,7 +310,7 @@ export function Editor({ api, projectId, projectName, target, onDirty, latestRev
         />
       </MarkdownField>
       <WritingHelp id="editor-body-help">
-        {skill && `${PAGES_HELP} `}Type [[ to link another entry at its current revision. Paste or drop images, audio or video to attach them to the project.
+        {skill && `${PAGES_HELP} `}Type [[ to link another entry at its current revision, or [[ with the slug of another project and a colon for one of its entries. Paste or drop images, audio or video to attach them to the project.
       </WritingHelp>
 
       <ReferencePicker api={api} projectId={projectId} sourceType={type} refs={refs} onChange={(r) => set({ refs: r })} disabled={busy} />

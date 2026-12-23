@@ -106,7 +106,7 @@ export function cardInfoFrom(refs: Reference[] | null, picked: Record<string, Ca
     const exact = refs?.find((r) => r.object_id === e.object_id && r.cited_revision === e.revision && (r.section ?? "") === (e.section ?? ""));
     const any = exact ?? (e.object_id ? picked[e.object_id] : undefined) ?? refs?.find((r) => r.object_id === e.object_id);
     if (!any) return undefined;
-    return "cited_revision" in any ? { title: any.title, type: any.type, current_revision: any.current_revision, removed: any.removed } : any;
+    return "cited_revision" in any ? { title: any.title, type: any.type, current_revision: any.current_revision, removed: any.removed, project: any.project } : any;
   };
 }
 

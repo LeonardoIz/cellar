@@ -1062,6 +1062,38 @@
         }
       }
     },
+    "/api/v1/projects/{project}/objects/{object}/citations": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}, {"$ref": "#/components/parameters/ObjectID"}],
+      "get": {
+        "operationId": "listCitations",
+        "tags": ["objects"],
+        "summary": "List the objects that cite an object",
+        "description": "The objects of any project whose current revision cites any revision of this one, except those in the trash or in a project that is. Private notes are left out for clients.",
+        "parameters": [
+          {"name": "limit", "in": "query", "description": "Maximum objects.", "schema": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100}},
+          {"name": "after", "in": "query", "description": "Continue after a page: its `next_after`.", "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "One entry per citing object, ordered by ID.",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["citations"],
+              "additionalProperties": false,
+              "properties": {
+                "citations": {"type": "array", "items": {"$ref": "#/components/schemas/Citation"}},
+                "next_after": {"$ref": "#/components/schemas/ID", "description": "Present when `limit` left objects out. Pass it as `after`."}
+              }
+            }}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
     "/api/v1/projects/{project}/objects/{object}/revisions": {
       "parameters": [{"$ref": "#/components/parameters/ProjectRef"}, {"$ref": "#/components/parameters/ObjectID"}],
       "get": {
@@ -2681,7 +2713,7 @@
       },
       "ReferenceInput": {
         "type": "object",
-        "description": "Pins one revision of another object in the same project, optionally one section. The target revision and section must exist and the revision must not be a removal. Only notes may cite notes.",
+        "description": "Pins one revision of another object, of any project, optionally one section. The target revision and section must exist and the revision must not be a removal. Only notes may cite notes.",
         "required": ["object_id"],
         "additionalProperties": false,
         "properties": {
@@ -2702,8 +2734,29 @@
           "cited_revision": {"type": "integer", "minimum": 1},
           "current_revision": {"type": "integer", "minimum": 1},
           "outdated": {"type": "boolean", "description": "The cited revision is older than the current one."},
-          "removed": {"type": "boolean", "description": "The target is currently in the trash or deleted for good."},
-          "purged": {"type": "boolean", "description": "The target was deleted for good: only its title remains and it cannot be read. Absent otherwise."}
+          "removed": {"type": "boolean", "description": "The target, or its project, is currently in the trash or deleted for good."},
+          "purged": {"type": "boolean", "description": "The target was deleted for good: only its title remains and it cannot be read. Absent otherwise."},
+          "project_id": {"$ref": "#/components/schemas/ID", "description": "The target's project. Absent when it is the project of the citing object."},
+          "project": {"type": "string", "description": "The name of that other project."},
+          "project_slug": {"type": "string", "description": "The slug of that other project. Absent once it was deleted for good."}
+        }
+      },
+      "Citation": {
+        "type": "object",
+        "description": "An object whose current revision cites another one.",
+        "required": ["object_id", "type", "format", "title", "revision", "cited_revision", "outdated"],
+        "additionalProperties": false,
+        "properties": {
+          "object_id": {"$ref": "#/components/schemas/ID"},
+          "type": {"$ref": "#/components/schemas/ObjectType"},
+          "format": {"$ref": "#/components/schemas/Format"},
+          "title": {"type": "string"},
+          "revision": {"type": "integer", "minimum": 1, "description": "Its current revision."},
+          "cited_revision": {"type": "integer", "minimum": 1, "description": "The newest revision it cites."},
+          "outdated": {"type": "boolean", "description": "The cited revision is older than the current one."},
+          "project_id": {"$ref": "#/components/schemas/ID", "description": "The citing object's project. Absent when it is the project of the cited object."},
+          "project": {"type": "string", "description": "The name of that other project."},
+          "project_slug": {"type": "string", "description": "The slug of that other project."}
         }
       },
       "CreateObject": {
@@ -2748,7 +2801,7 @@
           "body": {"type": "string"},
           "fields": {"type": "object", "additionalProperties": {"type": "string"}},
           "references": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}, "description": "Private notes are left out for clients."},
-          "cited_by": {"type": "integer", "minimum": 1, "description": "How many other entries cite this one in their current revision, not counting private notes for clients. Absent when none does."},
+          "cited_by": {"type": "integer", "minimum": 1, "description": "How many other entries, of any project, cite this one in their current revision, not counting private notes for clients. Absent when none does."},
           "author": {"$ref": "#/components/schemas/Author"},
           "created_at": {"$ref": "#/components/schemas/Time"}
         }

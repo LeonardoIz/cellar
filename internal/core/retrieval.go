@@ -548,7 +548,7 @@ func (s *Service) context(ctx context.Context, actor Principal, projectRef, task
 			res.Truncated = res.Truncated || item.TextTruncated
 			*groups[g.typ] = append(*groups[g.typ], item)
 			for _, r := range item.References {
-				if _, ok := cited[r.ObjectID]; !ok && r.Type == TypeDocument && !r.Removed {
+				if _, ok := cited[r.ObjectID]; !ok && r.Type == TypeDocument && !r.Removed && r.ProjectID == "" {
 					cited[r.ObjectID] = r.Section
 					citedOrder = append(citedOrder, r.ObjectID)
 				}

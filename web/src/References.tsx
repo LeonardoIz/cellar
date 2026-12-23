@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { o, p, type Api, type CellarObject, type Change, type Reference, type Section } from "./api";
+import { o, p, type Api, type CellarObject, type Change, type Foreign, type Project, type Reference, type Section } from "./api";
 import { Loaded, NOUN, TypeTag, useLoad, WhenToUse } from "./ui";
 
 export const MAX_REFERENCES = 50;
@@ -29,6 +29,40 @@ export function sections(body: string): string[] {
   return out;
 }
 
+// What a reference from project here says about its target's project.
+export const foreign = (x: Project | null | undefined, here: string): Foreign => (x && x.id !== here ? { project_id: x.id, project: x.name, project_slug: x.slug } : {});
+
+// The reference a [[link]] names: [[Title]] in this project, [[slug:Title]] in another. The title alone is enough when
+// only one entry elsewhere has it, so a link survives a change of slug. An ambiguous one names nothing.
+export function linked(refs: Reference[] | null, name: string): Reference | null {
+  const [, slug, rest] = name.match(/^([a-z0-9-]+):\s*(.+)$/) ?? [];
+  const live = (refs ?? []).filter((r) => !r.purged);
+  const away = live.filter((r) => r.project_id);
+  const found = [
+    live.filter((r) => !r.project_id && r.title === name),
+    away.filter((r) => r.project_slug === slug && r.title === rest),
+    away.filter((r) => r.title === name),
+    away.filter((r) => r.title === rest),
+  ].find((x) => x.length);
+  const r = found?.[0];
+  return r && found.every((x) => x.object_id === r.object_id && x.cited_revision === r.cited_revision) ? r : null;
+}
+
+// Chooses the project to cite from. With a single project there is nothing to choose.
+export function ProjectSelect({ api, id, value, onChange, disabled }: { api: Api; id: string; value: string; onChange: (x: Project) => void; disabled?: boolean }) {
+  const projects = useLoad(() => api<{ projects: Project[] }>("/projects").then((r) => r.projects), [api]);
+  if (projects.error) return <p className="hint">Other projects could not be loaded.</p>;
+  if (!projects.data || projects.data.length < 2) return null;
+  return (
+    <>
+      <label htmlFor={id}>Project</label>
+      <select id={id} value={value} disabled={disabled} onChange={(e) => onChange(projects.data!.find((x) => x.id === e.target.value)!)}>
+        {projects.data.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+      </select>
+    </>
+  );
+}
+
 type Props = { api: Api; projectId: string; sourceType: string; refs: Reference[]; onChange: (refs: Reference[]) => void; disabled: boolean };
 
 // Lists the draft's pinned references and adds new ones. Only notes may cite notes, as the API requires.
@@ -50,6 +84,7 @@ export function ReferencePicker({ api, projectId, sourceType, refs, onChange, di
                 <div className="ref-head">
                   <TypeTag type={r.type} />
                   <span className="ref-title">{r.title}</span>
+                  {r.project && <span className="muted">in {r.project}</span>}
                   {r.section && <span className="muted">§ {r.section}</span>}
                 </div>
                 <p className="ref-meta">
@@ -95,7 +130,9 @@ export function ReferencePicker({ api, projectId, sourceType, refs, onChange, di
 
 type AddProps = { api: Api; projectId: string; sourceType: string; taken: Set<string>; disabled: boolean; onPin: (r: Reference) => void; onCancel: () => void };
 
-function AddReference({ api, projectId, sourceType, taken, disabled, onPin, onCancel }: AddProps) {
+function AddReference({ api, projectId: here, sourceType, taken, disabled, onPin, onCancel }: AddProps) {
+  const [project, setProject] = useState<Project | null>(null); // null: this one
+  const projectId = project?.id ?? here;
   const [source, setSource] = useState("");
   const [chosenRev, setChosenRev] = useState(0); // 0 follows the current revision
   const [section, setSection] = useState("");
@@ -146,12 +183,14 @@ function AddReference({ api, projectId, sourceType, taken, disabled, onPin, onCa
       current_revision: obj.current_revision,
       outdated: revision < obj.current_revision,
       removed: false,
+      ...foreign(project, here),
     });
   }
 
   return (
     <div className="ref-add" role="group" aria-label="Add a reference" onKeyDown={(e) => e.key === "Escape" && (e.preventDefault(), onCancel())}>
-      <Loaded state={objects} what="entries" empty="Nothing to cite yet: this project has no other current entries.">
+      <ProjectSelect api={api} id="ref-project" value={projectId} disabled={disabled} onChange={(x) => (setProject(x), setSource(""), setChosenRev(0), setSection(""))} />
+      <Loaded state={objects} what="entries" empty={project && project.id !== here ? `Nothing to cite in ${project.name}.` : "Nothing to cite yet: this project has no other current entries."}>
         {(list) => (
           <>
             <label htmlFor="ref-source">Source</label>
