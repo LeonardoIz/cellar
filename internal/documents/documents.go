@@ -224,6 +224,21 @@ func Citations(ctx context.Context, svc *core.Service, p core.Principal, project
 	return list[:limit], list[limit-1].ObjectID, err
 }
 
+// OutdatedCitations is Citations for a project's outdated citations; the cursor names a reference.
+func OutdatedCitations(ctx context.Context, svc *core.Service, p core.Principal, project, after string, limit int) ([]core.OutdatedCitation, string, error) {
+	if limit == 0 {
+		limit = defaultPage
+	}
+	if limit < 1 || limit > maxPage {
+		return nil, "", fmt.Errorf("%w: limit must be 1 to %d", core.ErrInvalid, maxPage)
+	}
+	list, err := svc.OutdatedCitations(ctx, p, project, after, limit+1)
+	if len(list) <= limit {
+		return list, "", err
+	}
+	return list[:limit], list[limit-1].Cursor(), err
+}
+
 // update revises an object of one of types, starting from revision expected so a retry
 // builds the same draft and its idempotency key matches.
 func update(ctx context.Context, svc *core.Service, p core.Principal, in updateIn, types ...string) (core.Object, error) {

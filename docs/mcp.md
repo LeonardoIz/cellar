@@ -56,6 +56,7 @@ The client sees six tools, however many operations Cellar has, so the catalog co
 | `projects.create`, `projects.update`, `projects.delete` | Manage projects (`full`) |
 | `objects.list` | List the entries of a project, 50 per page unless `limit` says otherwise |
 | `citations.list` | List the entries of every project that cite an entry |
+| `citations.outdated` | List a project's references to older revisions. Fix one with `references` in `memory.update` or `documents.update`, or for a canvas, its card in `canvases.apply`; `section_missing` says that the cited section is gone |
 | `objects.delete` | Move an entry to the trash (`full`) |
 | `findings.record`, `decisions.record`, `handoffs.record` | Record memory with pinned references, to entries of any project |
 | `memory.update` | Revise a finding, decision or handoff, close a handoff with `closed`, or mark the others `historical` |

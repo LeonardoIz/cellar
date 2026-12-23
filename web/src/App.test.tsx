@@ -521,6 +521,23 @@ async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
     const extra = o && !results.some((x) => x.object_id === o.id) ? [{ object_id: o.id, type: o.type, title: o.revs.at(-1)!.title, revision: o.revs.length, snippet: "Gauge G-7 drifts", author: owner, created_at: t(10) }] : [];
     return json(200, { results: [...results, ...extra], search_modes: ["fts5", "semantic"] });
   }
+  if (pm[2] === "/citations/outdated") {
+    // One item per reference behind its target, by entry; historical entries and finished handoffs are left out.
+    const all = Object.values(store).sort((a, b) => a.id.localeCompare(b.id)).flatMap((x) => {
+      const c = x.revs.at(-1)!;
+      if (c.removed || c.fields.status) return [];
+      return (c.references as { object_id: string; cited_revision: number; section?: string }[]).flatMap((ref) => {
+        const [pid, home] = Object.entries(byProject).find(([, s]) => s[ref.object_id])!;
+        const target = home[ref.object_id];
+        const now = target.revs.at(-1)!;
+        const other = pid !== pm[1] && projects.find((q) => q.id === pid);
+        if (now.removed || target.revs.length <= ref.cited_revision) return [];
+        return [{ object_id: x.id, type: x.type, format: c.fields.canvas ? "canvas" : "markdown", title: c.title, revision: x.revs.length, target: { object_id: target.id, type: target.type, title: now.title, ...(ref.section && { section: ref.section }), cited_revision: ref.cited_revision, current_revision: target.revs.length, ...(ref.section && sectionOf(now.body, ref.section) === null && { section_missing: true }), ...(other && { project_id: other.id, project: other.name, project_slug: other.slug }) } }];
+      });
+    });
+    const limit = Number(url.searchParams.get("limit") ?? 100);
+    return json(200, { citations: all.slice(0, limit), ...(all.length > limit && { next_after: "more" }) });
+  }
   const m = pm[2].match(/^\/objects\/([^/]+)(\/\w+)?$/);
   const o = m && store[m[1]];
   if (!o) return json(404, { error: { code: "not_found", message: "not found" } });
@@ -4137,6 +4154,95 @@ test("marking as historical without a replacement reports a failed save", async 
   expect((await screen.findByRole("alert")).textContent).toContain("Not saved: conflict");
   expect(calls.filter((c) => c.method === "POST").at(-1)!.body).toMatchObject({ fields: { status: "historical" } });
   expect((calls.filter((c) => c.method === "POST").at(-1)!.body as { fields: object }).fields).not.toHaveProperty("replaced_by");
+});
+
+// The entries of the review list, opened.
+async function outdated(user: User) {
+  const summary = await screen.findByText("Outdated citations", { selector: "summary span" });
+  await user.click(summary);
+  await screen.findByRole("list", { name: "Outdated citations" });
+  return { panel: summary.closest("details")!, rows: () => within(screen.getByRole("list", { name: "Outdated citations" })).getAllByRole("listitem") };
+}
+const report = (cited: number, section?: string) => ({ object_id: "report", type: "document", title: "Tide gauge review", ...(section && { section }), cited_revision: cited, current_revision: 2, outdated: cited < 2, removed: false });
+const pier = { object_id: "pier", type: "finding", title: "Pier 4 pilings show scour", cited_revision: 1, current_revision: 1, outdated: false, removed: false, project_id: "p2", project: "Pier repairs", project_slug: "pier-repairs" };
+
+test("outdated citations are listed, compared and pinned one reference at a time", async () => {
+  delete (byProject.p1 as Partial<typeof byProject.p1>).handoff;
+  byProject.p1.plan = { id: "plan", type: "decision", revs: [rev(1, "Plan the survey", { body: "Why. [[pier-repairs:Pier 4 pilings show scour]]", references: [report(1), report(1, "Findings"), pier] })] };
+  byProject.p2.pier.revs.push(rev(2, "Pier 4 scour is deeper"));
+  const user = await signIn();
+  const { panel, rows } = await outdated(user);
+  expect(panel.querySelector("small")!.textContent).toBe("1 entry");
+  await waitFor(() => expect(rows()).toHaveLength(3));
+  expect(rows()[0].textContent).toContain("cites Tide gauge review r1, now r2");
+  expect(rows()[2].textContent).toContain("in Pier repairs");
+
+  await user.click(within(rows()[0]).getByRole("button", { name: "Compare" }));
+  expect(await screen.findByRole("heading", { name: "Compare r1 with current r2" })).toBeTruthy();
+  await user.click(within(rows()[0]).getByRole("button", { name: "Hide comparison" }));
+
+  await user.click(within(rows()[0]).getByRole("button", { name: "Cite r2" }));
+  await waitFor(() => expect(rows()).toHaveLength(2));
+  const post = calls.filter((c) => c.method === "POST").at(-1)!;
+  expect(post.path).toBe("/projects/p1/objects/plan/revisions");
+  expect(post.body).toMatchObject({
+    expected_revision: 1,
+    title: "Plan the survey",
+    body: "Why. [[pier-repairs:Pier 4 pilings show scour]]",
+    references: [{ object_id: "report", revision: 2 }, { object_id: "report", revision: 1, section: "Findings" }, { object_id: "pier", revision: 1 }],
+  });
+  expect((post.body as { references: unknown[] }).references).toHaveLength(3);
+  expect(screen.getByText("Plan the survey now cites r2 of Tide gauge review.")).toBeTruthy();
+  await waitFor(() => expect(document.activeElement).toBe(within(rows()[0]).getByRole("button", { name: "Plan the survey" })));
+
+  await user.click(within(rows()[0]).getByRole("button", { name: "Cite r2" }));
+  await waitFor(() => expect(rows()).toHaveLength(1));
+  await user.click(within(rows()[0]).getByRole("button", { name: "Cite r2" }));
+  await waitFor(() => expect(screen.queryByText("Outdated citations")).toBeNull());
+  expect(calls.filter((c) => c.method === "POST").at(-1)!.body).toMatchObject({ body: "Why. [[pier-repairs:Pier 4 scour is deeper]]" }); // the link follows the new title
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: project.name }));
+});
+
+test("a canvas citation is pinned in its cards, and a conflict shows on the row until retried", async () => {
+  delete (byProject.p1 as Partial<typeof byProject.p1>).handoff;
+  const card = (id: string, extra = {}) => ({ id, kind: "card", object_id: "report", revision: 1, ...extra });
+  const elements = [card("a"), card("b", { section: "Findings" }), card("c")];
+  byProject.p1.board = { id: "board", type: "document", revs: [rev(1, "Board", { fields: { canvas: JSON.stringify({ version: 1, elements }) }, references: [report(1), report(1, "Findings")] })] };
+  const user = await signIn();
+  const { rows } = await outdated(user);
+  const held = deferred();
+  gates["POST /projects/p1/objects/board/canvas"] = held.promise;
+  await user.click(within(rows()[0]).getByRole("button", { name: "Cite r2" }));
+  expect((within(rows()[0]).getByRole("button", { name: "Saving…" }) as HTMLButtonElement).disabled).toBe(true);
+  byProject.p1.board.revs.push({ ...byProject.p1.board.revs[0], revision: 2, title: "Board two" }); // meanwhile
+  held.resolve();
+  expect((await within(rows()[0]).findByRole("alert")).textContent).toContain("Not saved, the entry changed meanwhile");
+  await waitFor(() => expect(within(rows()[0]).getByRole("button", { name: "Board two" })).toBeTruthy());
+
+  delete gates["POST /projects/p1/objects/board/canvas"];
+  await user.click(within(rows()[0]).getByRole("button", { name: "Cite r2" }));
+  await waitFor(() => expect(rows()).toHaveLength(1));
+  const post = calls.filter((c) => c.method === "POST").at(-1)!;
+  expect(post.body).toEqual({ expected_revision: 2, upsert: [card("a", { revision: 2 }), card("c", { revision: 2 })] });
+});
+
+test("a gone section cannot be pinned", async () => {
+  objects.report.revs.push(rev(3, "Tide gauge review", { body: "## Results\n\nNew." }));
+  const user = await signIn();
+  const { rows } = await outdated(user);
+  expect(rows()[0].textContent).toContain("The section “Findings” is gone from r3.");
+  expect(within(rows()[0]).queryByRole("button", { name: /Cite r/ })).toBeNull();
+  await user.click(within(rows()[0]).getByRole("button", { name: "Open entry" }));
+  expect(await screen.findByRole("heading", { level: 1, name: /Decide G-7 replacement/ })).toBeTruthy();
+
+});
+
+test("nothing to review shows no list of outdated citations", async () => {
+  objects.handoff.revs[0].fields.status = "done";
+  await signIn();
+  await screen.findByRole("button", { name: /Tide gauge review/ });
+  await waitFor(() => expect(calls.filter((c) => c.path.endsWith("/citations/outdated"))).not.toHaveLength(0));
+  expect(screen.queryByText("Outdated citations")).toBeNull();
 });
 
 test("a search that finds only some of the words says so", async () => {

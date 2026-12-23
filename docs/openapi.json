@@ -1094,6 +1094,37 @@
         }
       }
     },
+    "/api/v1/projects/{project}/citations/outdated": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}],
+      "get": {
+        "operationId": "listOutdatedCitations",
+        "tags": ["objects"],
+        "summary": "List a project's outdated citations",
+        "description": "The references of current entries to an older revision than the target's current one. Left out: historical entries and finished handoffs, which are records, and targets in the trash or deleted for good. Clients get nothing that involves a private note.",
+        "parameters": [
+          {"name": "limit", "in": "query", "description": "Maximum references.", "schema": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100}},
+          {"name": "after", "in": "query", "description": "Continue after a page: its `next_after`.", "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "One item per reference, ordered by citing object and the reference's position in it. The same reference made twice is listed once.",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["citations"],
+              "additionalProperties": false,
+              "properties": {
+                "citations": {"type": "array", "items": {"$ref": "#/components/schemas/OutdatedCitation"}},
+                "next_after": {"type": "string", "description": "Present when `limit` left references out. Pass it as `after`."}
+              }
+            }}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
     "/api/v1/projects/{project}/objects/{object}/revisions": {
       "parameters": [{"$ref": "#/components/parameters/ProjectRef"}, {"$ref": "#/components/parameters/ObjectID"}],
       "get": {
@@ -2759,6 +2790,36 @@
           "project_id": {"$ref": "#/components/schemas/ID", "description": "The citing object's project. Absent when it is the project of the cited object."},
           "project": {"type": "string", "description": "The name of that other project."},
           "project_slug": {"type": "string", "description": "The slug of that other project."}
+        }
+      },
+      "OutdatedCitation": {
+        "type": "object",
+        "description": "A reference of an object's current revision to a revision that its target has left behind.",
+        "required": ["object_id", "type", "format", "title", "revision", "target"],
+        "additionalProperties": false,
+        "properties": {
+          "object_id": {"$ref": "#/components/schemas/ID", "description": "The citing object."},
+          "type": {"$ref": "#/components/schemas/ObjectType"},
+          "format": {"$ref": "#/components/schemas/Format"},
+          "title": {"type": "string"},
+          "revision": {"type": "integer", "minimum": 1, "description": "Its current revision."},
+          "target": {
+            "type": "object",
+            "required": ["object_id", "type", "title", "cited_revision", "current_revision"],
+            "additionalProperties": false,
+            "properties": {
+              "object_id": {"$ref": "#/components/schemas/ID"},
+              "type": {"$ref": "#/components/schemas/ObjectType"},
+              "title": {"type": "string", "description": "As of its current revision."},
+              "section": {"type": "string"},
+              "cited_revision": {"type": "integer", "minimum": 1},
+              "current_revision": {"type": "integer", "minimum": 2},
+              "section_missing": {"type": "boolean", "description": "The current revision no longer has the cited section."},
+              "project_id": {"$ref": "#/components/schemas/ID", "description": "The target's project. Absent when it is the citing one."},
+              "project": {"type": "string", "description": "The name of that other project."},
+              "project_slug": {"type": "string", "description": "The slug of that other project."}
+            }
+          }
         }
       },
       "CreateObject": {

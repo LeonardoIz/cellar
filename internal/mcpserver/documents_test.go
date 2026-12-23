@@ -338,6 +338,21 @@ func TestCanvasRelay(t *testing.T) {
 		t.Fatalf("canvas read %+v", read)
 	}
 
+	// What cites an older revision is listed, a page at a time.
+	cited := must(e.svc.CreateObject(ctx, e.owner, pj, "", core.Draft{Type: core.TypeDocument, Title: "Cited"}))
+	citer := must(e.svc.CreateObject(ctx, e.owner, pj, "", core.Draft{Type: core.TypeDecision, Title: "Citer", References: []core.RefInput{{ObjectID: cited.ID}}}))
+	must(e.svc.UpdateObject(ctx, e.owner, pj, cited.ID, "", 1, core.Draft{Title: "Cited again"}))
+	var outdated struct {
+		Citations []core.OutdatedCitation
+		NextAfter string `json:"next_after"`
+	}
+	ok(t, b, "execute", exec("citations.outdated", map[string]any{"project": pj, "limit": 200}), &outdated)
+	i := slices.IndexFunc(outdated.Citations, func(c core.OutdatedCitation) bool { return c.ObjectID == citer.ID })
+	if i < 0 || outdated.Citations[i].Target.Title != "Cited again" || outdated.Citations[i].Target.CurrentRevision != 2 || outdated.NextAfter != "" {
+		t.Fatalf("outdated %+v", outdated)
+	}
+	fails(t, b, "execute", exec("citations.outdated", map[string]any{"project": pj, "limit": 201}), "invalid:")
+
 	var objects struct {
 		Objects   []core.Change
 		NextAfter string `json:"next_after"`

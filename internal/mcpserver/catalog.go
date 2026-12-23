@@ -177,6 +177,18 @@ type citationsOut struct {
 	NextAfter string `json:"next_after,omitempty"`
 }
 
+type outdatedIn struct {
+	Project string `json:"project" jsonschema:"project slug or ID"`
+	After   string `json:"after,omitempty" jsonschema:"pass next_after from the previous page"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"1 to 200, default 50"`
+}
+
+type outdatedOut struct {
+	Citations []core.OutdatedCitation `json:"citations"`
+	// NextAfter is set when more citations remain.
+	NextAfter string `json:"next_after,omitempty"`
+}
+
 // catalog is the content module: the operations clients run through execute.
 // Core lets a client with full access do what the owner does here. Connections, sign-in,
 // semantic search, private notes and emptying the trash are deliberately absent: they stay the owner's.
@@ -264,6 +276,11 @@ func catalog(svc *core.Service) []registry.Operation {
 			func(ctx context.Context, p core.Principal, in citationsIn) (citationsOut, error) {
 				list, next, err := documents.Citations(ctx, svc, p, in.Project, in.ObjectID, in.After, in.Limit)
 				return citationsOut{list, next}, err
+			}),
+		registry.New(read("citations.outdated", "List a project's references to an older revision than the target's current one, in pages. Fix one with memory.update or documents.update references. section_missing: the section is gone.", registry.PermObjectsRead),
+			func(ctx context.Context, p core.Principal, in outdatedIn) (outdatedOut, error) {
+				list, next, err := documents.OutdatedCitations(ctx, svc, p, in.Project, in.After, in.Limit)
+				return outdatedOut{list, next}, err
 			}),
 		registry.New(write("objects.delete", "Move an object at expected_revision to the trash, where trash.restore brings it back for 30 days. Only when the user asked for it. Needs full access."),
 			func(ctx context.Context, p core.Principal, in objectDeleteIn) (objectDeletedOut, error) {

@@ -124,6 +124,34 @@ type Citation struct {
 	ForeignProject
 }
 
+// OutdatedCitation is one reference of an entry's current revision to a revision that its
+// target has since left behind.
+type OutdatedCitation struct {
+	ObjectID string      `json:"object_id"`
+	Type     string      `json:"type"`
+	Format   string      `json:"format"`
+	Title    string      `json:"title"`
+	Revision int         `json:"revision"`
+	Target   CitedTarget `json:"target"`
+	position int         // of the reference in that revision
+}
+
+// Cursor names this reference for the after of OutdatedCitations.
+func (c OutdatedCitation) Cursor() string { return fmt.Sprintf("%s_%d", c.ObjectID, c.position) }
+
+// CitedTarget is the other end of an outdated citation. Title is that of its current revision.
+type CitedTarget struct {
+	ObjectID        string `json:"object_id"`
+	Type            string `json:"type"`
+	Title           string `json:"title"`
+	Section         string `json:"section,omitempty"`
+	CitedRevision   int    `json:"cited_revision"`
+	CurrentRevision int    `json:"current_revision"`
+	// SectionMissing says that the current revision no longer has the cited section.
+	SectionMissing bool `json:"section_missing,omitempty"`
+	ForeignProject
+}
+
 // Object is one revision of an object. Author and CreatedAt belong to that revision.
 type Object struct {
 	ID              string            `json:"id"`
@@ -751,6 +779,65 @@ func (s *Service) Citations(ctx context.Context, actor Principal, projectRef, ob
 			return nil, err
 		}
 		c.Outdated = c.CitedRevision < current
+		list = append(list, c)
+	}
+	return list, rows.Err()
+}
+
+// OutdatedCitations returns the references of a project's current entries to anything that
+// has a newer revision, ordered by entry and position: at most limit after the Cursor after.
+// Historical entries and finished handoffs are records, so theirs are left out, as are targets
+// in the trash. Clients see nothing that involves a note.
+func (s *Service) OutdatedCitations(ctx context.Context, actor Principal, projectRef, after string, limit int) ([]OutdatedCitation, error) {
+	if limit < 1 {
+		return nil, fmt.Errorf("%w: limit must be positive", ErrInvalid)
+	}
+	id, position := "", -1
+	if after != "" {
+		object, n, ok := strings.Cut(after, "_")
+		var err error
+		if position, err = strconv.Atoi(n); !ok || err != nil {
+			return nil, fmt.Errorf("%w: after must come from a previous page", ErrInvalid)
+		}
+		id = object
+	}
+	p, err := s.GetProject(ctx, actor, projectRef)
+	if err != nil {
+		return nil, err
+	}
+	// The same reference made twice is listed once. The body is read only to look for a section.
+	rows, err := s.db.Read.QueryContext(ctx, `SELECT o.id, o.type, `+formatColumn+`, r.title, r.revision, f.position,
+			t.id, t.type, tr.title, f.section, f.target_revision, t.current_revision, CASE WHEN f.section = '' THEN '' ELSE tr.body END, `+foreignProject+`
+		FROM objects o JOIN revisions r ON r.object_id = o.id AND r.revision = o.current_revision
+		JOIN refs f ON f.object_id = o.id AND f.revision = o.current_revision
+		JOIN objects t ON t.id = f.target_id
+		JOIN revisions tr ON tr.object_id = t.id AND tr.revision = t.current_revision
+		JOIN projects p ON p.id = t.project_id AND p.trashed_at IS NULL
+		WHERE o.project_id = ?1 AND (o.id, f.position) > (?2, ?3) AND o.purged_at IS NULL AND r.removed = 0
+			AND NOT `+historicalColumn+` AND NOT `+closedColumn+`
+			AND t.id <> o.id AND t.current_revision > f.target_revision AND t.purged_at IS NULL AND tr.removed = 0
+			AND (?4 = 'owner' OR o.type <> 'note' AND t.type <> 'note')
+			AND NOT EXISTS (SELECT 1 FROM refs d WHERE d.object_id = f.object_id AND d.revision = f.revision AND d.position < f.position
+				AND d.target_id = f.target_id AND d.target_revision = f.target_revision AND d.section = f.section)
+		ORDER BY o.id, f.position LIMIT ?5`, p.ID, id, position, actor.Kind, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []OutdatedCitation{}
+	for rows.Next() {
+		var c OutdatedCitation
+		var body string
+		t := &c.Target
+		if err := rows.Scan(&c.ObjectID, &c.Type, &c.Format, &c.Title, &c.Revision, &c.position,
+			&t.ObjectID, &t.Type, &t.Title, &t.Section, &t.CitedRevision, &t.CurrentRevision, &body,
+			&t.ProjectID, &t.Project, &t.ProjectSlug); err != nil {
+			return nil, err
+		}
+		if t.Section != "" {
+			_, found := section(body, t.Section)
+			t.SectionMissing = !found
+		}
 		list = append(list, c)
 	}
 	return list, rows.Err()

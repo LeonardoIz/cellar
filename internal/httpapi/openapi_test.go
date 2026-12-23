@@ -500,6 +500,15 @@ func TestOpenAPIConformance(t *testing.T) {
 		t.Fatalf("stale write: %v", stale.body)
 	}
 	e.expect(200, "GET", objs+"/"+docID+"/revisions", client, nil)
+	// A finding that cites r1 is now behind.
+	e.expect(201, "POST", objs, client, map[string]any{"type": "finding", "title": "Drift",
+		"references": []map[string]any{{"object_id": docID, "revision": 1, "section": "Findings"}, {"object_id": docID, "revision": 1}}})
+	outdated := p + "/citations/outdated"
+	page := e.expect(200, "GET", outdated+"?limit=1", client, nil)
+	e.expect(200, "GET", outdated+"?after="+page.body["next_after"].(string), client, nil)
+	e.expect(400, "GET", outdated+"?after=x", client, nil)
+	e.expect(400, "GET", outdated+"?limit=0", client, nil)
+	e.expect(404, "GET", "/api/v1/projects/missing/citations/outdated", client, nil)
 	e.expect(403, "POST", objs+"/"+docID+"/undo", client, map[string]any{"expected_revision": 2})
 	e.expect(201, "POST", objs+"/"+docID+"/undo", owner, map[string]any{"expected_revision": 2})
 	e.expect(200, "GET", p+"/history", owner, nil)

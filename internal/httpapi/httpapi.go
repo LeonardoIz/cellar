@@ -110,6 +110,7 @@ func Handler(svc *core.Service, arts *core.Artifacts, grants *delivery.Delivery,
 	mux.HandleFunc("GET /api/v1/projects/{project}/objects/{object}/section", a.auth(a.readSection))
 	mux.HandleFunc("GET /api/v1/projects/{project}/objects/{object}/revisions", a.auth(a.listRevisions))
 	mux.HandleFunc("GET /api/v1/projects/{project}/objects/{object}/citations", a.auth(a.listCitations))
+	mux.HandleFunc("GET /api/v1/projects/{project}/citations/outdated", a.auth(a.listOutdatedCitations))
 	mux.HandleFunc("POST /api/v1/projects/{project}/objects/{object}/revisions", a.auth(a.updateObject))
 	mux.HandleFunc("POST /api/v1/projects/{project}/objects/{object}/undo", a.auth(a.undoObject))
 	mux.HandleFunc("POST /api/v1/projects/{project}/objects/{object}/delete", a.auth(a.deleteObject))
@@ -563,6 +564,22 @@ func (a *api) listCitations(w http.ResponseWriter, r *http.Request, p core.Princ
 	out := map[string]any{"citations": list}
 	if len(list) > limit { // one more tells whether another page exists
 		out["citations"], out["next_after"] = list[:limit], list[limit-1].ObjectID
+	}
+	a.respond(w, r, http.StatusOK, out, err)
+}
+
+func (a *api) listOutdatedCitations(w http.ResponseWriter, r *http.Request, p core.Principal) {
+	q, limit := r.URL.Query(), 100
+	if q.Has("limit") {
+		var ok bool
+		if limit, ok = pageLimit(w, q.Get("limit"), 500); !ok {
+			return
+		}
+	}
+	list, err := a.svc.OutdatedCitations(r.Context(), p, r.PathValue("project"), q.Get("after"), limit+1)
+	out := map[string]any{"citations": list}
+	if len(list) > limit { // one more tells whether another page exists
+		out["citations"], out["next_after"] = list[:limit], list[limit-1].Cursor()
 	}
 	a.respond(w, r, http.StatusOK, out, err)
 }

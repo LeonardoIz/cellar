@@ -28,6 +28,7 @@ Notes are GitHub-flavoured Markdown, with tables, task lists, alerts, footnotes,
 - **Attach files**, paste or drop to add images, audio or video. They become [artifacts](artifacts.md) that every client can read, also when the note is private, so Cellar asks first.
 - A reference pins one revision of an entry, and optionally one section. When the entry changes later, the reference says that it is outdated and shows both versions. It can point at any project of the same Cellar. Only private notes can cite private notes.
 - **Cited by**, under an entry, lists the entries of every project that cite it now.
+- **Outdated citations**, in a project, lists what cites an older revision. **Cite r…** saves the citing entry with that one reference moved to the current revision. Historical entries and finished handoffs are not listed.
 
 Drafts live only in the open page. Leaving one asks first.
 
