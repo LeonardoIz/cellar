@@ -113,6 +113,7 @@ func Handler(svc *core.Service, arts *core.Artifacts, grants *delivery.Delivery,
 	mux.HandleFunc("GET /api/v1/projects/{project}/citations/outdated", a.auth(a.listOutdatedCitations))
 	mux.HandleFunc("POST /api/v1/projects/{project}/objects/{object}/revisions", a.auth(a.updateObject))
 	mux.HandleFunc("POST /api/v1/projects/{project}/objects/{object}/undo", a.auth(a.undoObject))
+	mux.HandleFunc("POST /api/v1/projects/{project}/objects/{object}/restore", a.auth(a.restoreRevision))
 	mux.HandleFunc("POST /api/v1/projects/{project}/objects/{object}/delete", a.auth(a.deleteObject))
 	mux.HandleFunc("POST /api/v1/projects/{project}/canvases", a.auth(a.createCanvas))
 	mux.HandleFunc("GET /api/v1/projects/{project}/objects/{object}/canvas", a.auth(a.getCanvas))
@@ -136,6 +137,7 @@ func Handler(svc *core.Service, arts *core.Artifacts, grants *delivery.Delivery,
 	mux.HandleFunc("POST /api/v1/global/entries/{entry}/revisions", a.auth(a.updateGlobal))
 	mux.HandleFunc("POST /api/v1/global/entries/{entry}/remove", a.auth(a.removeGlobal))
 	mux.HandleFunc("POST /api/v1/global/entries/{entry}/restore", a.auth(a.restoreGlobal))
+	mux.HandleFunc("POST /api/v1/global/entries/{entry}/restore-revision", a.auth(a.restoreGlobalRevision))
 	mux.HandleFunc("PUT "+artifactops.UploadPath+"{token}", a.uploadByLink) // the link is the credential
 	mcpHandler := mcpserver.Handler(svc, sem, a.oauth.ResourceMetadataURL(), log, artifactops.Operations(arts, svc, grants, a.uploads))
 	for _, m := range []string{"GET", "POST", "DELETE"} { // GET and DELETE answer 405: the server is stateless
@@ -613,6 +615,21 @@ func (a *api) updateObject(w http.ResponseWriter, r *http.Request, p core.Princi
 
 func (a *api) undoObject(w http.ResponseWriter, r *http.Request, p core.Principal) {
 	a.changeRevision(w, r, p, a.svc.UndoObject)
+}
+
+type restoreRevisionIn struct {
+	ExpectedRevision int `json:"expected_revision"`
+	Revision         int `json:"revision"`
+}
+
+func (a *api) restoreRevision(w http.ResponseWriter, r *http.Request, p core.Principal) {
+	var in restoreRevisionIn
+	if !a.decode(w, r, &in) {
+		return
+	}
+	o, err := a.svc.RestoreRevision(r.Context(), p, r.PathValue("project"), r.PathValue("object"),
+		r.Header.Get("Idempotency-Key"), in.ExpectedRevision, in.Revision)
+	a.respond(w, r, http.StatusCreated, o, err)
 }
 
 func (a *api) deleteObject(w http.ResponseWriter, r *http.Request, p core.Principal) {

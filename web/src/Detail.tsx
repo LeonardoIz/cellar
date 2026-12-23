@@ -8,7 +8,7 @@ import { Attachment } from "./media";
 import { Modes, Outline, readingTime } from "./Prose";
 import type { SectionName } from "./ProjectPane";
 import { linked, ReplacementPicker } from "./References";
-import { dateTimeFormat, describe, Loaded, message, NOUN, TypeTag, useLoad, useRefresh, WhenToUse } from "./ui";
+import { dateTimeFormat, describe, EarlierRevision, Loaded, message, NOUN, TypeTag, useLoad, useRefresh, WhenToUse } from "./ui";
 
 // back: where the Back link returns, when this entry was opened from another entry's reference.
 // projectId and section: where it lives, when choosing it may leave the project shown.
@@ -46,6 +46,8 @@ export function Detail({ api, projectId, selection, onSelect, onFollow, onChange
   // The comparison opens on demand and closes when another revision is chosen.
   const [comparing, setComparing] = useState(false);
   useEffect(() => setComparing(false), [revision]);
+  const [restored, setRestored] = useState({ revision: 0, text: "" }); // said while the revision it made is shown
+  useEffect(() => setRestored((r) => (r.revision === revision ? r : { revision: 0, text: "" })), [revision]);
   const heading = useRef<HTMLHeadingElement>(null);
   const article = useRef<HTMLElement>(null);
   // Remember what had focus when this revision was asked for; a late load moves focus only if the owner has not moved on.
@@ -83,13 +85,27 @@ export function Detail({ api, projectId, selection, onSelect, onFollow, onChange
           </section>
           {draft && x.revision === x.current_revision && <p className="note" role="status">You have an unsaved draft of this {NOUN[x.type]}. Choose Edit to continue it.</p>}
 
+          {x.revision === restored.revision && <p className="success" role="status">{restored.text}</p>}
           {x.revision < x.current_revision && (
-            <div className="note row spread">
-              <p>Earlier revision. The current revision is r{x.current_revision}.</p>
+            <EarlierRevision
+              key={x.revision}
+              current={x.current_revision}
+              // Not for a removal, nor while the entry is in the trash.
+              restore={x.removed || !revs.data || revs.data.at(-1)?.removed ? undefined : async () => {
+                const res = await api<CellarObject>(o(projectId, objectId, "/restore"), {
+                  method: "POST",
+                  body: { expected_revision: x.current_revision, revision: x.revision },
+                  headers: { "Idempotency-Key": `ui-restore-${crypto.randomUUID()}` },
+                });
+                return res.revision;
+              }}
+              onRestored={(n) => (setRestored({ revision: n, text: `r${x.revision} restored as r${n}.` }), revs.reload(), onChanged(), show(n))}
+              onLatest={(n) => (revs.reload(), onChanged(), n && show(n))}
+            >
               <button className="secondary small" aria-expanded={comparing} aria-controls={comparing ? "compare" : undefined} onClick={() => setComparing(!comparing)}>
                 {comparing ? "Hide comparison" : "Compare revisions"}
               </button>
-            </div>
+            </EarlierRevision>
           )}
           {comparing && x.revision < x.current_revision && (
             <div id="compare">

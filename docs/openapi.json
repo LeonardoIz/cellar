@@ -1212,6 +1212,94 @@
         }
       }
     },
+    "/api/v1/projects/{project}/objects/{object}/restore": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ProjectRef"
+        },
+        {
+          "$ref": "#/components/parameters/ObjectID"
+        }
+      ],
+      "post": {
+        "operationId": "restoreRevision",
+        "tags": [
+          "objects"
+        ],
+        "summary": "Save an earlier revision again as a new one",
+        "description": "Allowed to whoever may update the object. Adds an `update` revision with the title, body, fields and references of `revision`, as they were. A `revision` that does not exist, is a removal or is the current one is `400`. An object in the trash is `409`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "expected_revision",
+                  "revision"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "expected_revision": {
+                    "$ref": "#/components/schemas/ExpectedRevision"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The earlier revision to restore."
+                  }
+                }
+              },
+              "example": {
+                "expected_revision": 5,
+                "revision": 2
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new revision, or the original result of a replayed idempotent request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project}/objects/{object}/delete": {
       "parameters": [{"$ref": "#/components/parameters/ProjectRef"}, {"$ref": "#/components/parameters/ObjectID"}],
       "post": {
@@ -2110,6 +2198,91 @@
               },
               "example": {
                 "expected_revision": 3
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new revision, or the original result of a replayed idempotent request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/v1/global/entries/{entry}/restore-revision": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/GlobalEntryID"
+        }
+      ],
+      "post": {
+        "operationId": "restoreGlobalRevision",
+        "tags": [
+          "global"
+        ],
+        "summary": "Save an earlier revision of a global memory entry again",
+        "description": "For the owner or a client with `full` access (`403` otherwise). Adds an `update` revision with the title, body and description of `revision`. A `revision` that does not exist, is a removal or is the current one is `400`. A removed entry is `409`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "expected_revision",
+                  "revision"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "expected_revision": {
+                    "$ref": "#/components/schemas/ExpectedRevision"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The earlier revision to restore."
+                  }
+                }
+              },
+              "example": {
+                "expected_revision": 3,
+                "revision": 1
               }
             }
           }

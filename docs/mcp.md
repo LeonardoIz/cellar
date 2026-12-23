@@ -58,6 +58,7 @@ The client sees six tools, however many operations Cellar has, so the catalog co
 | `citations.list` | List the entries of every project that cite an entry |
 | `citations.outdated` | List a project's references to older revisions. Fix one with `references` in `memory.update` or `documents.update`, or for a canvas, its card in `canvases.apply`; `section_missing` says that the cited section is gone |
 | `objects.delete` | Move an entry to the trash (`full`) |
+| `objects.restore_revision` | Save an earlier revision of an entry again as a new one. Not `trash.restore`, which brings back what was deleted |
 | `findings.record`, `decisions.record`, `handoffs.record` | Record memory with pinned references, to entries of any project |
 | `memory.update` | Revise a finding, decision or handoff, close a handoff with `closed`, or mark the others `historical` |
 | `documents.create`, `documents.update` | Write shared Markdown documents |
@@ -67,7 +68,7 @@ The client sees six tools, however many operations Cellar has, so the catalog co
 | `artifacts.delete` | Move an artifact to the trash (`full`) |
 | `skills.list`, `skills.read`, `skills.record`, `skills.update` | Use and write [skills](#skills). Writing Global ones needs `full` |
 | `global.list`, `global.read` | Read Global (`full` or `read`) |
-| `global.record`, `global.update`, `global.remove`, `global.restore`, `global.revisions` | Manage Global (`full`) |
+| `global.record`, `global.update`, `global.remove`, `global.restore`, `global.restore_revision`, `global.revisions` | Manage Global (`full`) |
 | `revisions.list` | The history of an entry |
 | `revisions.undo` | Undo the last revision of an entry (`full`) |
 | `trash.list`, `trash.restore` | See and restore what was deleted (`full`) |

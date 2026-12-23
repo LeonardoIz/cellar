@@ -41,6 +41,21 @@ type objectDeleteIn struct {
 	IdempotencyKey   string `json:"idempotency_key,omitempty" jsonschema:"retrying with the same key returns the original result"`
 }
 
+type restoreRevisionIn struct {
+	Project          string `json:"project" jsonschema:"project slug or ID"`
+	ObjectID         string `json:"object_id" jsonschema:"object ID"`
+	ExpectedRevision int    `json:"expected_revision" jsonschema:"the current revision; fails if it changed since"`
+	Revision         int    `json:"revision" jsonschema:"the earlier revision to bring back, from revisions.list"`
+	IdempotencyKey   string `json:"idempotency_key,omitempty" jsonschema:"retrying with the same key returns the original result"`
+}
+
+type globalRestoreRevisionIn struct {
+	EntryID          string `json:"entry_id" jsonschema:"global memory entry ID from global.list"`
+	ExpectedRevision int    `json:"expected_revision" jsonschema:"the current revision you read; the change fails if it changed since"`
+	Revision         int    `json:"revision" jsonschema:"the earlier revision to bring back, from global.revisions"`
+	IdempotencyKey   string `json:"idempotency_key,omitempty" jsonschema:"retrying with the same key returns the original result instead of writing twice"`
+}
+
 type objectDeletedOut struct {
 	ObjectID string `json:"object_id"`
 	Revision int    `json:"revision"` // the one that removes it
@@ -282,6 +297,10 @@ func catalog(svc *core.Service) []registry.Operation {
 				list, next, err := documents.OutdatedCitations(ctx, svc, p, in.Project, in.After, in.Limit)
 				return outdatedOut{list, next}, err
 			}),
+		registry.New(write("objects.restore_revision", "Save an earlier revision of an object again as a new one, references and marks included. For an object in the trash use trash.restore."),
+			func(ctx context.Context, p core.Principal, in restoreRevisionIn) (core.Object, error) {
+				return svc.RestoreRevision(ctx, p, in.Project, in.ObjectID, in.IdempotencyKey, in.ExpectedRevision, in.Revision)
+			}),
 		registry.New(write("objects.delete", "Move an object at expected_revision to the trash, where trash.restore brings it back for 30 days. Only when the user asked for it. Needs full access."),
 			func(ctx context.Context, p core.Principal, in objectDeleteIn) (objectDeletedOut, error) {
 				o, err := svc.DeleteObject(ctx, p, in.Project, in.ObjectID, in.IdempotencyKey, in.ExpectedRevision)
@@ -326,6 +345,10 @@ func catalog(svc *core.Service) []registry.Operation {
 		registry.New(globalWrite("global.restore", "Bring back a removed global memory entry at expected_revision; find it with global.list include_removed. Needs full access. Returns the new revision."),
 			func(ctx context.Context, p core.Principal, in globalChangeIn) (core.GlobalEntry, error) {
 				return svc.RestoreGlobal(ctx, p, in.EntryID, in.IdempotencyKey, in.ExpectedRevision)
+			}),
+		registry.New(globalWrite("global.restore_revision", "Save an earlier revision of a global memory entry again as a new one. A removed entry needs global.restore first. Needs full access."),
+			func(ctx context.Context, p core.Principal, in globalRestoreRevisionIn) (core.GlobalEntry, error) {
+				return svc.RestoreGlobalRevision(ctx, p, in.EntryID, in.IdempotencyKey, in.ExpectedRevision, in.Revision)
 			}),
 		registry.New(read("global.revisions", "List a global memory entry's revisions, oldest first, without bodies: revision, action, title, author, time. Read one with global.read. Needs full access.", registry.PermGlobalRead),
 			func(ctx context.Context, p core.Principal, in globalEntryIn) (globalRevisionsOut, error) {

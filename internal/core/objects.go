@@ -345,6 +345,48 @@ func undoTx(ctx context.Context, tx *sql.Tx, actor Principal, objectID string, c
 	return copyRevision(ctx, tx, actor, objectID, current, current-1, "undo", current, removed, now)
 }
 
+// RestoreRevision adds a revision with the title, body, fields and references of an earlier
+// one, recorded as an update. They are copied as they were, without being resolved again, so
+// what has become of their targets since does not matter. Permissions, conflicts and
+// idempotency are those of UpdateObject.
+func (s *Service) RestoreRevision(ctx context.Context, actor Principal, projectRef, objectID, idemKey string, expected, revision int) (Object, error) {
+	if expected < 1 {
+		return Object{}, fmt.Errorf("%w: expected_revision is required", ErrInvalid)
+	}
+	return s.mutate(ctx, actor, projectRef, idemKey, []any{"restore_revision", objectID, expected, revision}, func(tx *sql.Tx, p Project, now string) (string, int, error) {
+		h, err := loadHead(ctx, tx, actor, p.ID, objectID, expected)
+		if err != nil {
+			return "", 0, err
+		}
+		if h.removed {
+			return "", 0, &ConflictError{h.current, "the object is in the trash, restore it first"}
+		}
+		var removed bool
+		err = tx.QueryRowContext(ctx, `SELECT removed FROM revisions WHERE object_id = ? AND revision = ?`, objectID, revision).Scan(&removed)
+		if err := restorable(err, revision, h.current, removed); err != nil {
+			return "", 0, err
+		}
+		rev, err := copyRevision(ctx, tx, actor, objectID, h.current, revision, "update", nil, false, now)
+		return objectID, rev, err
+	})
+}
+
+// restorable says why revision cannot be restored over current, given the error and the
+// removed flag of reading it.
+func restorable(err error, revision, current int, removed bool) error {
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("%w: revision %d does not exist", ErrInvalid, revision)
+	case err != nil:
+		return err
+	case removed:
+		return fmt.Errorf("%w: revision %d is a removal, there is nothing in it to restore", ErrInvalid, revision)
+	case revision == current:
+		return fmt.Errorf("%w: revision %d is the current one, there is nothing to restore", ErrInvalid, revision)
+	}
+	return nil
+}
+
 // copyRevision makes a copy of revision src the current one, after current.
 func copyRevision(ctx context.Context, tx *sql.Tx, actor Principal, objectID string, current, src int, action string, undoes any, removed bool, now string) (int, error) {
 	rev := current + 1

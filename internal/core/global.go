@@ -167,6 +167,38 @@ func (s *Service) UpdateGlobal(ctx context.Context, actor Principal, entryID, id
 	})
 }
 
+// RestoreGlobalRevision adds a revision with the title, body and description of an earlier
+// one, recorded as an update. Permissions, conflicts and idempotency are those of UpdateGlobal.
+func (s *Service) RestoreGlobalRevision(ctx context.Context, actor Principal, entryID, idemKey string, expected, revision int) (GlobalEntry, error) {
+	if err := canWriteGlobal(ctx, s.db.Read, actor); err != nil {
+		return GlobalEntry{}, err
+	}
+	if expected < 1 {
+		return GlobalEntry{}, fmt.Errorf("%w: expected_revision is required", ErrInvalid)
+	}
+	return s.mutateGlobal(ctx, actor, idemKey, []any{"restore_revision", entryID, expected, revision}, func(tx *sql.Tx, now string) (string, int, error) {
+		_, current, removed, err := globalHead(ctx, tx, entryID, expected)
+		if err != nil {
+			return "", 0, err
+		}
+		if removed {
+			return "", 0, &ConflictError{current, "the entry is removed, restore it first"}
+		}
+		var removal bool
+		err = tx.QueryRowContext(ctx, `SELECT removed FROM global_revisions WHERE entry_id = ? AND revision = ?`, entryID, revision).Scan(&removal)
+		if err := restorable(err, revision, current, removal); err != nil {
+			return "", 0, err
+		}
+		rev := current + 1
+		if _, err := tx.ExecContext(ctx, `INSERT INTO global_revisions (entry_id, revision, action, removed, title, body, description, author_id, created_at)
+			SELECT entry_id, ?, 'update', 0, title, body, description, ?, ? FROM global_revisions WHERE entry_id = ? AND revision = ?`,
+			rev, actor.ID, now, entryID, revision); err != nil {
+			return "", 0, err
+		}
+		return entryID, rev, setGlobalCurrent(ctx, tx, entryID, rev)
+	})
+}
+
 // RemoveGlobal moves an entry to the trash by adding a removal revision that keeps the
 // content; clients without full access stop seeing it and RestoreGlobal or Restore brings it
 // back, until PurgeExpired deletes it for good. For the owner or a client with full access.
