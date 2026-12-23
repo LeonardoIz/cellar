@@ -130,7 +130,7 @@ func (s *Service) Trash(ctx context.Context, actor Principal) ([]TrashItem, erro
 	}
 	rows, err := s.db.Read.QueryContext(ctx, `
 		SELECT p.id, 'project', '', '', p.name, p.id, p.name, p.slug, p.trashed_at, u.id, u.name, u.kind
-		FROM projects p JOIN principals u ON u.id = p.trashed_by WHERE p.trashed_at IS NOT NULL
+		FROM projects p JOIN principals u ON u.id = p.trashed_by WHERE p.trashed_at IS NOT NULL AND p.purged_at IS NULL
 		UNION ALL
 		SELECT x.id, 'artifact', '', '', r.filename, p.id, p.name, p.slug, x.trashed_at, u.id, u.name, u.kind
 		FROM artifacts x JOIN artifact_revisions r ON r.artifact_id = x.id AND r.revision = x.current_revision
@@ -194,7 +194,7 @@ func (s *Service) publishTrashed(t trashed) {
 func findTrashed(ctx context.Context, tx *sql.Tx, actorKind, id string) (trashed, error) {
 	var t trashed
 	err := tx.QueryRowContext(ctx, `
-		SELECT 'project', id, id, name, trashed_at, 0, 0 FROM projects WHERE id = ?1 AND trashed_at IS NOT NULL
+		SELECT 'project', id, id, name, trashed_at, 0, 0 FROM projects WHERE id = ?1 AND trashed_at IS NOT NULL AND purged_at IS NULL
 		UNION ALL
 		SELECT 'artifact', x.id, x.project_id, r.filename, x.trashed_at, 0, p.trashed_at IS NOT NULL
 		FROM artifacts x JOIN artifact_revisions r ON r.artifact_id = x.id AND r.revision = x.current_revision
@@ -275,7 +275,7 @@ func (s *Service) PurgeExpired(ctx context.Context, now time.Time) (int, error) 
 	rows, err := s.db.Read.QueryContext(ctx, `SELECT id FROM artifacts WHERE trashed_at <= ?1
 		UNION ALL SELECT o.id FROM `+removedObject+` WHERE r.created_at <= ?1
 		UNION ALL SELECT e.id FROM `+removedGlobal+` WHERE r.created_at <= ?1
-		UNION ALL SELECT id FROM projects WHERE trashed_at <= ?1`, limit)
+		UNION ALL SELECT id FROM projects WHERE trashed_at <= ?1 AND purged_at IS NULL`, limit)
 	if err != nil {
 		return 0, err
 	}
@@ -322,7 +322,7 @@ func (s *Service) purge(ctx context.Context, authorID, id, limit string) error {
 		case trashArtifact:
 			err = deleteArtifactRows(ctx, tx, id)
 		default:
-			err = deleteProjectRows(ctx, tx, id)
+			err = s.purgeProject(ctx, tx, id)
 		}
 		if err != nil {
 			return err
@@ -358,16 +358,34 @@ func (s *Service) purgeObject(ctx context.Context, tx *sql.Tx, t trashed) error 
 	if err := deleteOrphanVectors(ctx, tx); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE objects SET purged_at = ? WHERE id = ?`, s.timestamp(), t.id); err != nil {
+	return s.emptyObjects(ctx, tx, `= ?`, t.id)
+}
+
+// emptyObjects removes the text of the entries whose ID matches which, a condition on the
+// parameter id, and marks them as deleted for good. Then it deletes every such entry that
+// nothing cites, in any project, and the projects deleted for good that this leaves empty.
+func (s *Service) emptyObjects(ctx context.Context, tx *sql.Tx, which, id string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE objects SET purged_at = ? WHERE purged_at IS NULL AND id `+which, s.timestamp(), id); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE revisions SET body = '', fields = '{}', title = CASE WHEN EXISTS
 			(SELECT 1 FROM refs f WHERE f.target_id = revisions.object_id AND f.target_revision = revisions.revision) THEN title ELSE 'Deleted' END
-		WHERE object_id = ?`, t.id); err != nil {
+		WHERE object_id `+which, id); err != nil {
 		return err
 	}
-	const uncited = `(SELECT o.id FROM objects o WHERE o.project_id = ? AND o.purged_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM refs WHERE target_id = o.id))`
-	return deleteRows(ctx, tx, t.projectID, `revisions WHERE object_id IN `+uncited, `objects WHERE id IN `+uncited)
+	const uncited = `(SELECT o.id FROM objects o WHERE o.purged_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM refs WHERE target_id = o.id))`
+	for _, q := range []string{
+		`DELETE FROM import_revisions WHERE kind = 'object' AND (project_id, source_id) IN (SELECT project_id, source_id FROM import_ids WHERE kind = 'object' AND local_id IN ` + uncited + `)`,
+		`DELETE FROM import_ids WHERE kind = 'object' AND local_id IN ` + uncited,
+		`DELETE FROM revisions WHERE object_id IN ` + uncited,
+		`DELETE FROM objects WHERE id IN ` + uncited,
+		`DELETE FROM projects WHERE purged_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM objects WHERE project_id = projects.id)`,
+	} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func deleteOrphanVectors(ctx context.Context, tx *sql.Tx) error { // shared between entries by the hash of their text
@@ -385,7 +403,9 @@ func deleteRows(ctx context.Context, tx *sql.Tx, id string, clauses ...string) e
 	return nil
 }
 
-func deleteProjectRows(ctx context.Context, tx *sql.Tx, id string) error {
+// purgeProject deletes a project with everything in it. If other projects cite its entries,
+// those stay without their text, as in purgeObject, and so does the project with its name.
+func (s *Service) purgeProject(ctx context.Context, tx *sql.Tx, id string) error {
 	const objects, artifacts = `(SELECT id FROM objects WHERE project_id = ?)`, `(SELECT id FROM artifacts WHERE project_id = ?)`
 	if err := deleteRows(ctx, tx, id, // whatever refers to a row goes before it
 		`semantic_passages WHERE project_id = ?`,
@@ -393,8 +413,6 @@ func deleteProjectRows(ctx context.Context, tx *sql.Tx, id string) error {
 		`search_docs WHERE project_id = ?`,
 		`refs WHERE object_id IN `+objects,
 		`idempotency WHERE object_id IN `+objects,
-		`revisions WHERE object_id IN `+objects,
-		`objects WHERE project_id = ?`,
 		`artifact_pages WHERE artifact_id IN `+artifacts,
 		`artifact_idempotency WHERE artifact_id IN `+artifacts,
 		`artifact_revisions WHERE artifact_id IN `+artifacts,
@@ -403,11 +421,17 @@ func deleteProjectRows(ctx context.Context, tx *sql.Tx, id string) error {
 		`import_ids WHERE project_id = ?`,
 		`import_principals WHERE project_id = ?`,
 		`import_projects WHERE project_id = ?`,
-		`projects WHERE id = ?`,
 	); err != nil {
 		return err
 	}
-	return deleteOrphanVectors(ctx, tx)
+	if err := deleteOrphanVectors(ctx, tx); err != nil {
+		return err
+	}
+	// Its slug is free again: the row, if it stays, takes its ID instead, which no other project can use.
+	if _, err := tx.ExecContext(ctx, `UPDATE projects SET purged_at = ?, slug = id WHERE id = ?`, s.timestamp(), id); err != nil {
+		return err
+	}
+	return s.emptyObjects(ctx, tx, `IN `+objects, id)
 }
 
 func deleteArtifactRows(ctx context.Context, tx *sql.Tx, id string) error {
@@ -447,7 +471,7 @@ func (s *Service) Log(ctx context.Context, actor Principal, projectRef string, b
 func logEntries(ctx context.Context, q querier, where string, args ...any) ([]LogEntry, error) {
 	rows, err := q.QueryContext(ctx, `SELECT l.id, l.action, l.project_id, l.artifact_id, l.title, l.before, l.after, l.created_at,
 			u.id, u.name, u.kind, p.slug, p.name, p.trashed_at, x.trashed_at, g.visibility, g.title, g.description
-		FROM change_log l LEFT JOIN principals u ON u.id = l.author_id LEFT JOIN projects p ON p.id = l.project_id
+		FROM change_log l LEFT JOIN principals u ON u.id = l.author_id LEFT JOIN projects p ON p.id = l.project_id AND p.purged_at IS NULL
 		LEFT JOIN artifacts x ON x.id = l.artifact_id LEFT JOIN artifact_pages g ON g.artifact_id = l.artifact_id `+where, args...)
 	if err != nil {
 		return nil, err

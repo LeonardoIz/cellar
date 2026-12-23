@@ -2,21 +2,22 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the API or the MCP operations.
 
-## 0.3.0 - 2026-12-23
+## 0.3.0 - Unreleased
 
-- Before an update changes the database, Cellar keeps a copy of it for 30 days in `/data/cellar-before-upgrade.db`, and does not start if it cannot. This version does not change the database, so the first copy comes with a later one.
+- Entries and canvas cards can cite entries of other projects. In a note, write `[[slug:Title]]`. References name the project, over MCP and in the API too, with `project_id`, `project` and `project_slug`.
+- **Cited by** lists the entries that cite one, from every project. Over MCP it is `citations.list`, and in the API `GET …/objects/{object}/citations`.
+- A project that has cited another cannot be exported as a bundle, because a bundle holds a single project. Backups hold everything, as before.
+- Deleting for good a project that others cite keeps its name and the titles they cite.
+- A canvas with an image whose artifact was deleted can be edited again. Before, every change failed until the image was removed.
+- A project with such a canvas can be imported from its bundle. Before, the export worked but `verify-bundle` and `import` refused the result. Bundles already exported work too.
+- Before an update changes the database, Cellar keeps a copy of it for 30 days in `/data/cellar-before-upgrade.db`, and does not start if it cannot.
 - `restore` accepts backups made by earlier versions.
 - Handoffs can be marked as done, and reopened. Agents no longer receive finished ones as context. Over MCP, `memory.update` accepts `closed`; in the API, a handoff has the field `status`.
 - A search that finds nothing with every word returns what has some of them, and says so with `partial`.
 - Activity loads in pages. **In the API, the two histories of a project now return 100 revisions** unless `limit` says otherwise, and continue with `next_before`.
 - **Over MCP, `objects.list` and `canvases.list` now return 50 entries** unless `limit` says otherwise, and continue with `next_after`. The list of objects in the API stays complete, and accepts `limit` and `after`.
 
-0.2.1 and earlier refuse to edit or import a handoff that is marked as done.
-
-## 0.2.1 - 2026-12-23
-
-- A canvas with an image whose artifact was deleted can be edited again. Before, every change failed until the image was removed.
-- A project with such a canvas can be imported from its bundle. Before, the export worked but `verify-bundle` and `import` refused the result. Bundles already exported work too.
+This version changes the database, and 0.2.0 refuses to open it afterwards. 0.2.0 also refuses to import a bundle with a handoff that is marked as done.
 
 ## 0.2.0 - 2026-12-23
 

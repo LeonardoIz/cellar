@@ -259,6 +259,9 @@ func (w *writer) export(ctx context.Context, tx *sql.Tx, bs *blobs.Store, opt Op
 	if err != nil {
 		return sum, err
 	}
+	if err := onlyOwnRefs(ctx, tx, p.ID, opt.IncludeNotes); err != nil {
+		return sum, err
+	}
 	refs, err := loadRefs(ctx, tx, p.ID, opt.IncludeNotes)
 	if err != nil {
 		return sum, err
@@ -356,10 +359,35 @@ func findProject(ctx context.Context, tx *sql.Tx, ref string) (Project, error) {
 // noteClause keeps notes only when ?2 is true. It expects the objects table as o.
 const noteClause = `(o.type <> 'note' OR ?2)`
 
+// exportedClause is noteClause without the entries deleted for good that only other projects cite.
+const exportedClause = noteClause + ` AND (o.purged_at IS NULL OR EXISTS (
+	SELECT 1 FROM refs f JOIN objects c ON c.id = f.object_id WHERE f.target_id = o.id AND c.project_id = ?1))`
+
+// onlyOwnRefs refuses a project that cites another one: a bundle holds a single project and
+// every revision of it, so the target would be missing wherever it is imported.
+func onlyOwnRefs(ctx context.Context, tx *sql.Tx, projectID string, notes bool) error {
+	var source, title, target, project string
+	var rev int
+	err := tx.QueryRowContext(ctx, `SELECT o.id, f.revision, r.title, tr.title, p.name
+		FROM refs f JOIN objects o ON o.id = f.object_id JOIN revisions r ON r.object_id = o.id AND r.revision = f.revision
+		JOIN objects t ON t.id = f.target_id JOIN projects p ON p.id = t.project_id
+		JOIN revisions tr ON tr.object_id = t.id AND tr.revision = f.target_revision
+		WHERE o.project_id = ?1 AND t.project_id <> ?1 AND `+noteClause+` ORDER BY f.object_id, f.revision, f.position LIMIT 1`, projectID, notes).
+		Scan(&source, &rev, &title, &target, &project)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("revision %d of %q (%s) cites %q in the project %q: a bundle holds one project with its whole history, so a project that has cited another cannot be exported on its own; make a backup of the server instead",
+		rev, title, source, target, project)
+}
+
 func loadObjects(ctx context.Context, tx *sql.Tx, projectID string, notes bool) (map[string]*Object, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT o.id, o.type, o.current_revision, o.created_at, o.purged_at IS NOT NULL, u.id, u.name, u.kind
 		FROM objects o JOIN principals u ON u.id = o.created_by
-		WHERE o.project_id = ?1 AND `+noteClause, projectID, notes)
+		WHERE o.project_id = ?1 AND `+exportedClause, projectID, notes)
 	if err != nil {
 		return nil, err
 	}
@@ -410,7 +438,7 @@ func (w *writer) writeRevisions(ctx context.Context, tx *sql.Tx, projectID strin
 	rows, err := tx.QueryContext(ctx, `SELECT r.object_id, r.revision, r.action, r.undoes, r.removed, r.title, r.fields,
 			r.body, r.created_at, u.id, u.name, u.kind
 		FROM revisions r JOIN objects o ON o.id = r.object_id JOIN principals u ON u.id = r.author_id
-		WHERE o.project_id = ?1 AND `+noteClause+` ORDER BY r.object_id, r.revision`, projectID, notes)
+		WHERE o.project_id = ?1 AND `+exportedClause+` ORDER BY r.object_id, r.revision`, projectID, notes)
 	if err != nil {
 		return err
 	}

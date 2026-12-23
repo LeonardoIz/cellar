@@ -654,6 +654,10 @@ var migrations = []string{
 	CREATE INDEX refs_target ON refs(target_id, target_revision);
 	CREATE INDEX idempotency_object ON idempotency(object_id, revision);
 	CREATE INDEX global_idempotency_entry ON global_idempotency(entry_id, revision);`,
+
+	// purged_at marks a project deleted for good with entries that other projects still cite.
+	// Its row only gives those citations a name: it stays trashed and its slug is free again.
+	`ALTER TABLE projects ADD COLUMN purged_at TEXT;`,
 }
 
 // pageKey is a SQL expression for 12 random letters and digits, about 71 bits from SQLite's

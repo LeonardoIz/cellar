@@ -94,7 +94,7 @@ export function referenceDiff(a: Reference[] | null, b: Reference[] | null) {
   }
   const lines = (refs: Reference[] | null) => (refs ?? []).map((r) => {
     const id = ambiguous.has(r.title) ? ` (${r.object_id})` : "";
-    return `${r.title}${id} r${r.cited_revision}${r.section ? ` § ${r.section}` : ""}\n`;
+    return `${r.project ? `${r.project}: ` : ""}${r.title}${id} r${r.cited_revision}${r.section ? ` § ${r.section}` : ""}\n`;
   }).join("");
   return diff(lines(a), lines(b), true);
 }

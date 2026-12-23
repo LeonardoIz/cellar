@@ -42,6 +42,9 @@ func TestWrite(t *testing.T) {
 	must(svc.CreateObject(ctx, owner, "tides", "", core.Draft{Type: core.TypeHandoff, Title: "Resume", Fields: map[string]string{"next_action": "Read \"it\"\nall"},
 		References: []core.RefInput{{ObjectID: doc.ID}}}))
 	gone := must(svc.CreateObject(ctx, owner, "tides", "", core.Draft{Type: core.TypeFinding, Title: "Gone"}))
+	must(svc.CreateProject(ctx, owner, "atlas", "Atlas"))
+	must(svc.CreateObject(ctx, owner, "atlas", "", core.Draft{Type: core.TypeFinding, Title: "Abroad",
+		References: []core.RefInput{{ObjectID: doc.ID}, {ObjectID: gone.ID}}}))
 	must(svc.CreateCanvas(ctx, owner, "tides", "", core.TypeDocument, "Board", core.Canvas{Version: 1, Elements: []core.CanvasElement{
 		{ID: "c", Kind: "card", Width: 10, Height: 10, ObjectID: doc.ID}, {ID: "d", Kind: "card", Width: 10, Height: 10, ObjectID: gone.ID},
 		{ID: "i", Kind: "image", Width: 10, Height: 10.6, ArtifactID: img.ID}, {ID: "g", Kind: "group", Width: 100, Height: 100, Text: "All"},
@@ -62,7 +65,7 @@ func TestWrite(t *testing.T) {
 		names = append(names, f.Name)
 	}
 	slices.Sort(names)
-	want := []string{"global/skills/deploy.md", "projects/tides/artifacts/tide chart.png", "projects/tides/canvases/Board.canvas", "projects/tides/handoffs/Resume.md",
+	want := []string{"global/skills/deploy.md", "projects/atlas/findings/Abroad.md", "projects/tides/artifacts/tide chart.png", "projects/tides/canvases/Board.canvas", "projects/tides/handoffs/Resume.md",
 		"projects/tides/notes/Plan- A-B.md", "projects/tides/notes/plan- a-b (2).md", "projects/tides/private-notes/Mine.md"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("files %q", names)
@@ -72,6 +75,9 @@ func TestWrite(t *testing.T) {
 	}
 	if s := files["projects/tides/handoffs/Resume.md"]; !strings.Contains(s, "next_action: \"Read \\\"it\\\"\\nall\"\n") || !strings.Contains(s, "  - \"projects/tides/notes/Plan- A-B.md (r1)\"\n") {
 		t.Errorf("handoff:\n%s", s)
+	}
+	if s := files["projects/atlas/findings/Abroad.md"]; !strings.Contains(s, "  - \"projects/tides/notes/Plan- A-B.md (r1)\"\n  - \"Tides: Gone (deleted) (r1)\"\n") {
+		t.Errorf("finding of another project:\n%s", s)
 	}
 	var c struct {
 		Nodes []node

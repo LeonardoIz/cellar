@@ -173,14 +173,11 @@ func TestReferenceValidation(t *testing.T) {
 	f, report := harbor(t)
 	ctx, hs := f.ctx, "harbor-survey"
 	note := must(f.svc.CreateObject(ctx, f.owner, hs, "", Draft{Type: TypeNote, Title: "Private"}))
-	f.project(t, "elsewhere")
-	foreign := must(f.svc.CreateObject(ctx, f.owner, "elsewhere", "", Draft{Type: TypeDocument, Title: "Foreign"}))
 	gone := must(f.svc.CreateObject(ctx, f.owner, hs, "", Draft{Type: TypeDocument, Title: "Gone"}))
 	must(f.svc.UndoObject(ctx, f.owner, hs, gone.ID, "", 1))
 
 	bad := []RefInput{
 		{ObjectID: "missing"},
-		{ObjectID: foreign.ID},              // another project
 		{ObjectID: note.ID},                 // private note from a shared object
 		{ObjectID: report.ID, Revision: 2},  // future revision
 		{ObjectID: report.ID, Revision: -1}, // nonsense

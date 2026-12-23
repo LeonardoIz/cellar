@@ -61,8 +61,8 @@ type Author struct {
 	Kind string `json:"kind"`
 }
 
-// RefInput pins a reference to a revision of another object in the same project,
-// optionally to one Markdown section. Revision 0 pins the target's current revision.
+// RefInput pins a reference to a revision of another object, of any project of this
+// Cellar, optionally to one Markdown section. Revision 0 pins the target's current revision.
 type RefInput struct {
 	ObjectID string `json:"object_id"`
 	Revision int    `json:"revision,omitempty"`
@@ -91,6 +91,28 @@ type Reference struct {
 	Removed         bool   `json:"removed"`
 	// Purged says that the target was deleted for good: only its title remains.
 	Purged bool `json:"purged,omitempty"`
+	ForeignProject
+}
+
+// ForeignProject names the project of an entry at the other end of a reference. It is
+// empty when both ends belong to the same one.
+type ForeignProject struct {
+	ProjectID   string `json:"project_id,omitempty"`
+	Project     string `json:"project,omitempty"`
+	ProjectSlug string `json:"project_slug,omitempty"` // also empty once the project was deleted for good
+}
+
+// Citation is an entry whose current revision cites another one.
+type Citation struct {
+	ObjectID string `json:"object_id"`
+	Type     string `json:"type"`
+	Format   string `json:"format"`
+	Title    string `json:"title"`
+	Revision int    `json:"revision"`
+	// CitedRevision is the newest revision it cites.
+	CitedRevision int  `json:"cited_revision"`
+	Outdated      bool `json:"outdated"`
+	ForeignProject
 }
 
 // Object is one revision of an object. Author and CreatedAt belong to that revision.
@@ -163,9 +185,11 @@ func RevisionConflict(expected, current int, author string) *ConflictError {
 // expects the objects table as o.
 const noteFilter = `(o.purged_at IS NULL AND (o.type <> 'note' OR ? = 'owner'))`
 
-// citedBy counts the entries that cite object o now, leaving out notes unless ?kind is the owner.
+// citedBy counts the entries of any project that cite object o now, leaving out notes unless
+// ?kind is the owner, and projects in the trash.
 const citedBy = `(SELECT count(DISTINCT c.id) FROM refs cf JOIN objects c ON c.id = cf.object_id AND c.current_revision = cf.revision
 	JOIN revisions cv ON cv.object_id = c.id AND cv.revision = c.current_revision
+	JOIN projects cp ON cp.id = c.project_id AND cp.trashed_at IS NULL
 	WHERE cf.target_id = o.id AND c.id <> o.id AND cv.removed = 0 AND (c.type <> 'note' OR ? = 'owner'))`
 
 // CreateObject stores revision 1 of a new object. With a non-empty idemKey, retrying
@@ -436,8 +460,9 @@ func insertRevision(ctx context.Context, tx *sql.Tx, objectID string, rev int, d
 	return nil
 }
 
-// resolveRefs checks that every reference targets an existing, unremoved revision
-// in the same project, and section if given, and pins revision 0 to the current one.
+// resolveRefs checks that every reference targets an existing, unremoved revision, and
+// section if given, in a project that is not in the trash, and pins revision 0 to the
+// current one.
 // Only notes may cite notes, so a shared object never points at private content.
 func resolveRefs(ctx context.Context, tx *sql.Tx, actor Principal, projectID, srcType string, in []RefInput) ([]RefInput, error) {
 	out := make([]RefInput, len(in))
@@ -445,15 +470,16 @@ func resolveRefs(ctx context.Context, tx *sql.Tx, actor Principal, projectID, sr
 		invalid := func(msg string) error { return fmt.Errorf("%w: reference %d: %s", ErrInvalid, i+1, msg) }
 		var typ, body string
 		var current int
-		var removed, purged bool
-		// What was deleted for good can still be cited exactly as an entry already does, so
-		// that saving one that cites it keeps working.
-		err := tx.QueryRowContext(ctx, `SELECT o.type, o.current_revision, o.purged_at IS NOT NULL FROM objects o
-			WHERE o.id = ?1 AND o.project_id = ?2 AND (o.type <> 'note' OR ?3 = 'owner') AND (o.purged_at IS NULL
-				OR EXISTS (SELECT 1 FROM refs WHERE target_id = ?1 AND target_revision = ?4 AND section = ?5))`,
-			r.ObjectID, projectID, actor.Kind, r.Revision, r.Section).Scan(&typ, &current, &purged)
+		var removed, gone bool
+		// What was deleted for good, or is in a project in the trash, can still be cited exactly
+		// as an entry of this project already does, so that saving one that cites it keeps working.
+		err := tx.QueryRowContext(ctx, `SELECT o.type, o.current_revision, o.purged_at IS NOT NULL OR NOT `+inLiveProject+` AS gone FROM objects o
+			WHERE o.id = ?1 AND (o.type <> 'note' OR ?3 = 'owner') AND (NOT gone
+				OR EXISTS (SELECT 1 FROM refs f JOIN objects c ON c.id = f.object_id
+					WHERE f.target_id = ?1 AND f.target_revision = ?4 AND f.section = ?5 AND c.project_id = ?2))`,
+			r.ObjectID, projectID, actor.Kind, r.Revision, r.Section).Scan(&typ, &current, &gone)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, invalid("object not found in this project")
+			return nil, invalid("object not found")
 		}
 		if err != nil {
 			return nil, err
@@ -461,7 +487,7 @@ func resolveRefs(ctx context.Context, tx *sql.Tx, actor Principal, projectID, sr
 		if typ == TypeNote && srcType != TypeNote {
 			return nil, invalid("private notes can only be cited by notes")
 		}
-		if purged {
+		if gone {
 			out[i] = r
 			continue
 		}
@@ -563,25 +589,73 @@ func (s *Service) GetObject(ctx context.Context, actor Principal, projectRef, ob
 		return Object{}, err
 	}
 	o.Format = formatOf(o.Fields)
-	rows, err := s.db.Read.QueryContext(ctx, `SELECT f.target_id, t.type, tr.title, f.section, f.target_revision, t.current_revision, cr.removed, t.purged_at IS NOT NULL
-		FROM refs f JOIN objects t ON t.id = f.target_id
+	rows, err := s.db.Read.QueryContext(ctx, `SELECT f.target_id, t.type, tr.title, f.section, f.target_revision, t.current_revision,
+			cr.removed OR p.trashed_at IS NOT NULL, t.purged_at IS NOT NULL, `+foreignProject+`
+		FROM refs f JOIN objects t ON t.id = f.target_id JOIN projects p ON p.id = t.project_id
 		JOIN revisions tr ON tr.object_id = f.target_id AND tr.revision = f.target_revision
 		JOIN revisions cr ON cr.object_id = t.id AND cr.revision = t.current_revision
-		WHERE f.object_id = ? AND f.revision = ? AND (t.type <> 'note' OR ? = 'owner')
-		ORDER BY f.position`, o.ID, o.Revision, actor.Kind)
+		WHERE f.object_id = ?2 AND f.revision = ?3 AND (t.type <> 'note' OR ?4 = 'owner')
+		ORDER BY f.position`, p.ID, o.ID, o.Revision, actor.Kind)
 	if err != nil {
 		return Object{}, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var r Reference
-		if err := rows.Scan(&r.ObjectID, &r.Type, &r.Title, &r.Section, &r.CitedRevision, &r.CurrentRevision, &r.Removed, &r.Purged); err != nil {
+		if err := rows.Scan(&r.ObjectID, &r.Type, &r.Title, &r.Section, &r.CitedRevision, &r.CurrentRevision, &r.Removed, &r.Purged,
+			&r.ProjectID, &r.Project, &r.ProjectSlug); err != nil {
 			return Object{}, err
 		}
 		r.Outdated = r.CitedRevision < r.CurrentRevision
 		o.References = append(o.References, r)
 	}
 	return o, rows.Err()
+}
+
+// foreignProject reads a ForeignProject from project p, seen from project ?1.
+const foreignProject = `CASE WHEN p.id = ?1 THEN '' ELSE p.id END, CASE WHEN p.id = ?1 THEN '' ELSE p.name END,
+	CASE WHEN p.id = ?1 OR p.purged_at IS NOT NULL THEN '' ELSE p.slug END`
+
+// Citations returns the entries whose current revision cites any revision of an object, from
+// every project that is not in the trash, in ID order: at most limit with a higher ID than
+// after. Only the owner sees notes among them.
+func (s *Service) Citations(ctx context.Context, actor Principal, projectRef, objectID, after string, limit int) ([]Citation, error) {
+	if limit < 1 {
+		return nil, fmt.Errorf("%w: limit must be positive", ErrInvalid)
+	}
+	p, err := s.GetProject(ctx, actor, projectRef)
+	if err != nil {
+		return nil, err
+	}
+	var current int
+	err = s.db.Read.QueryRowContext(ctx, `SELECT o.current_revision FROM objects o WHERE o.id = ? AND o.project_id = ? AND `+noteFilter,
+		objectID, p.ID, actor.Kind).Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Read.QueryContext(ctx, `SELECT o.id, o.type, `+formatColumn+`, r.title, r.revision, max(f.target_revision), `+foreignProject+`
+		FROM refs f JOIN objects o ON o.id = f.object_id AND o.current_revision = f.revision
+		JOIN revisions r ON r.object_id = o.id AND r.revision = o.current_revision
+		JOIN projects p ON p.id = o.project_id AND p.trashed_at IS NULL
+		WHERE f.target_id = ?2 AND o.id <> ?2 AND o.id > ?3 AND r.removed = 0 AND (o.type <> 'note' OR ?4 = 'owner')
+		GROUP BY o.id ORDER BY o.id LIMIT ?5`, p.ID, objectID, after, actor.Kind, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []Citation{}
+	for rows.Next() {
+		var c Citation
+		if err := rows.Scan(&c.ObjectID, &c.Type, &c.Format, &c.Title, &c.Revision, &c.CitedRevision, &c.ProjectID, &c.Project, &c.ProjectSlug); err != nil {
+			return nil, err
+		}
+		c.Outdated = c.CitedRevision < current
+		list = append(list, c)
+	}
+	return list, rows.Err()
 }
 
 // ReadSection returns the content under heading name in revision rev of an object,

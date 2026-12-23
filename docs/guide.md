@@ -24,9 +24,10 @@ Notes and canvases are **Private** by default. Only you can see them, and no age
 
 Notes are GitHub-flavoured Markdown, with tables, task lists, alerts, footnotes, highlighted code, math and Mermaid diagrams. HTML in a note is shown as text, except `<kbd>`, `<mark>` and `<details>`. Images are never loaded from other sites.
 
-- Type `[[` to link another entry of the project. The link pins the current revision of that entry as a reference.
+- Type `[[` to link another entry of the project, as in `[[Title]]`. The link pins the current revision of that entry as a reference. For an entry of another project, write its slug first: `[[harbor-survey:Title]]`.
 - **Attach files**, paste or drop to add images, audio or video. They become [artifacts](artifacts.md) that every client can read, also when the note is private, so Cellar asks first.
-- A reference pins one revision of an entry, and optionally one section. When the entry changes later, the reference says that it is outdated and shows both versions.
+- A reference pins one revision of an entry, and optionally one section. When the entry changes later, the reference says that it is outdated and shows both versions. It can point at any project of the same Cellar. Only private notes can cite private notes.
+- **Cited by**, under an entry, lists the entries of every project that cite it now.
 
 Drafts live only in the open page. Leaving one asks first.
 
@@ -34,7 +35,7 @@ Drafts live only in the open page. Leaving one asks first.
 
 **Handoffs** say where a piece of work stands and what comes next. Choose **Mark as done** when it is finished: agents then stop receiving it as context, but it stays searchable, and **Reopen** brings it back.
 
-**Canvases** hold text, sticky notes, shapes, groups, images, cards that cite an entry and arrows. Double-click an element, or press Enter, to write on it. Copy, cut and paste also work between canvases, and Ctrl+D duplicates. Drag the background with Shift, or with **Select an area**, to select several elements and then align or distribute them. A dragged element snaps to its neighbours; hold Alt to move it freely. Bring elements to the front or send them to the back with `]` and `[`; groups stay below the rest and arrows between both. An arrow can start and end at a fixed side, with an arrowhead at either end. Paste or drop images to place them: they become artifacts too, so Cellar asks first. If an agent changes a canvas while you edit it, your changes are applied on top of its revision. Export a canvas as PNG, SVG or JSON.
+**Canvases** hold text, sticky notes, shapes, groups, images, cards that cite an entry of any project and arrows. Double-click an element, or press Enter, to write on it. Copy, cut and paste also work between canvases, and Ctrl+D duplicates. Drag the background with Shift, or with **Select an area**, to select several elements and then align or distribute them. A dragged element snaps to its neighbours; hold Alt to move it freely. Bring elements to the front or send them to the back with `]` and `[`; groups stay below the rest and arrows between both. An arrow can start and end at a fixed side, with an arrowhead at either end. Paste or drop images to place them: they become artifacts too, so Cellar asks first. If an agent changes a canvas while you edit it, your changes are applied on top of its revision. Export a canvas as PNG, SVG or JSON.
 
 ## Connections and access
 
@@ -52,7 +53,7 @@ Revoking a client is permanent and stops it at its next request. What it wrote k
 
 ## Delete and restore
 
-**Delete…** moves a project, artifact or entry to **Settings**, **Trash** for 30 days, with its history. After that it is gone for good. If other entries cite it, they keep its title. A canvas with an image of a deleted artifact shows it as unavailable. The slug of a project stays taken while the project is in the trash.
+**Delete…** moves a project, artifact or entry to **Settings**, **Trash** for 30 days, with its history. After that it is gone for good. If other entries cite it, they keep its title, and the name of its project if that is what was deleted. A canvas with an image of a deleted artifact shows it as unavailable. The slug of a project stays taken while the project is in the trash.
 
 The trash is in the same database as everything else, so it does not replace a [backup](backup.md).
 

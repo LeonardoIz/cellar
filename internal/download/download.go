@@ -37,7 +37,16 @@ type writer struct {
 	svc   *core.Service
 	arts  *core.Artifacts
 	owner core.Principal
-	names map[string]bool // paths taken, in lower case
+	names map[string]bool   // paths taken, in lower case
+	files map[string]string // the path of each entry and artifact by ID, and of each artifact by its project's ID and its digest
+}
+
+// content is what the ZIP takes of one project.
+type content struct {
+	project   core.Project
+	artifacts []core.Artifact
+	objects   []core.Change
+	byName    map[string]string // the path of each artifact by filename
 }
 
 // Write writes the ZIP to w. An error leaves it incomplete.
@@ -45,7 +54,7 @@ func Write(ctx context.Context, w io.Writer, svc *core.Service, arts *core.Artif
 	if !owner.IsOwner() {
 		return core.ErrForbidden
 	}
-	d := &writer{z: zip.NewWriter(w), svc: svc, arts: arts, owner: owner, names: map[string]bool{}}
+	d := &writer{z: zip.NewWriter(w), svc: svc, arts: arts, owner: owner, names: map[string]bool{}, files: map[string]string{}}
 	projects, err := svc.ListProjects(ctx, owner)
 	if err != nil {
 		return err
@@ -53,9 +62,21 @@ func Write(ctx context.Context, w io.Writer, svc *core.Service, arts *core.Artif
 	if err := d.global(ctx); err != nil {
 		return err
 	}
+	// Every name is chosen first, so that entries can point at each other, of other projects too.
+	list := make([]content, 0, len(projects))
 	for _, p := range projects {
-		if err := d.project(ctx, p); err != nil {
+		c, err := d.choose(ctx, p)
+		if errors.Is(err, core.ErrNotFound) {
+			continue // deleted meanwhile
+		}
+		if err != nil {
 			return fmt.Errorf("project %s: %w", p.Slug, err)
+		}
+		list = append(list, c)
+	}
+	for _, c := range list {
+		if err := d.project(ctx, c); err != nil {
+			return fmt.Errorf("project %s: %w", c.project.Slug, err)
 		}
 	}
 	return d.z.Close()
@@ -85,24 +106,21 @@ func (d *writer) global(ctx context.Context) error {
 	return nil
 }
 
-func (d *writer) project(ctx context.Context, p core.Project) error {
+// choose lists what is in a project and names its files.
+func (d *writer) choose(ctx context.Context, p core.Project) (content, error) {
 	root := path.Join("projects", p.Slug)
 	artifacts, err := d.arts.List(ctx, d.owner, p.ID)
-	if errors.Is(err, core.ErrNotFound) {
-		return nil // deleted meanwhile
-	}
 	if err != nil {
-		return err
+		return content{}, err
 	}
 	objects, err := d.svc.ListObjects(ctx, d.owner, p.ID, "", false)
 	if err != nil {
-		return err
+		return content{}, err
 	}
-	// Every name is chosen first, so that entries can point at each other.
-	files, byName := map[string]string{}, map[string]string{}
+	byName := map[string]string{}
 	for _, a := range artifacts {
 		file := d.name(path.Join(root, "artifacts"), a.Filename, "")
-		files[a.ID], files[a.Digest] = file, file
+		d.files[a.ID], d.files[p.ID+a.Digest] = file, file
 		if _, twice := byName[a.Filename]; twice {
 			byName[a.Filename] = "" // ambiguous, as in Cellar
 		} else {
@@ -115,10 +133,14 @@ func (d *writer) project(ctx context.Context, p core.Project) error {
 			ext = ".canvas"
 			dir = map[bool]string{true: "private-canvases", false: "canvases"}[o.Type == core.TypeNote]
 		}
-		files[o.ObjectID] = d.name(path.Join(root, dir), o.Title, ext)
+		d.files[o.ObjectID] = d.name(path.Join(root, dir), o.Title, ext)
 	}
-	for _, c := range objects {
-		o, err := d.svc.GetObject(ctx, d.owner, p.ID, c.ObjectID, 0)
+	return content{p, artifacts, objects, byName}, nil
+}
+
+func (d *writer) project(ctx context.Context, in content) error {
+	for _, c := range in.objects {
+		o, err := d.svc.GetObject(ctx, d.owner, in.project.ID, c.ObjectID, 0)
 		if errors.Is(err, core.ErrNotFound) || err == nil && o.Removed {
 			continue
 		}
@@ -127,18 +149,18 @@ func (d *writer) project(ctx context.Context, p core.Project) error {
 		}
 		text := ""
 		if o.Format == core.FormatCanvas {
-			if text, err = canvas(o, files); err != nil {
+			if text, err = canvas(o, d.files); err != nil {
 				return fmt.Errorf("canvas %s: %w", o.ID, err)
 			}
 		} else {
-			text = markdown(o, files, byName)
+			text = markdown(o, d.files, in.byName)
 		}
-		if err := d.text(files[o.ID], o.CreatedAt, text); err != nil {
+		if err := d.text(d.files[o.ID], o.CreatedAt, text); err != nil {
 			return err
 		}
 	}
-	for _, a := range artifacts {
-		if err := d.artifact(ctx, a, files[a.ID]); err != nil {
+	for _, a := range in.artifacts {
+		if err := d.artifact(ctx, a, d.files[a.ID]); err != nil {
 			return fmt.Errorf("artifact %s: %w", a.ID, err)
 		}
 	}
@@ -251,6 +273,9 @@ func markdown(o core.Object, files, byName map[string]string) string {
 			ref := files[r.ObjectID]
 			if ref == "" {
 				ref = r.Title + " (deleted)"
+				if r.Project != "" {
+					ref = r.Project + ": " + ref
+				}
 			}
 			if r.Section != "" {
 				ref += "#" + r.Section
@@ -262,7 +287,7 @@ func markdown(o core.Object, files, byName map[string]string) string {
 	return head.String() + attachment.ReplaceAllStringFunc(o.Body, func(m string) string {
 		ref := m[len(attachmentStart) : len(m)-1]
 		digest, _, pinned := strings.Cut(ref, "/")
-		file := files[digest]
+		file := files[o.ProjectID+digest]
 		if name, err := url.PathUnescape(ref); err == nil && !pinned {
 			file = byName[name]
 		}

@@ -95,7 +95,7 @@ type createDocIn struct {
 	Project        string          `json:"project" jsonschema:"project slug or ID"`
 	Title          string          `json:"title" jsonschema:"1 to 200 characters"`
 	Body           string          `json:"body,omitempty" jsonschema:"Markdown, at most 256 KiB"`
-	References     []core.RefInput `json:"references,omitempty" jsonschema:"evidence: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50"`
+	References     []core.RefInput `json:"references,omitempty" jsonschema:"evidence, of this project or another: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50"`
 	IdempotencyKey string          `json:"idempotency_key,omitempty" jsonschema:"retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters"`
 }
 
@@ -202,6 +202,21 @@ func ListPage(ctx context.Context, svc *core.Service, p core.Principal, project 
 		return list, "", err
 	}
 	return list[:n], list[n-1].ObjectID, err
+}
+
+// Citations returns one page of the entries that cite an object and the ID to continue after, if any.
+func Citations(ctx context.Context, svc *core.Service, p core.Principal, project, objectID, after string, limit int) ([]core.Citation, string, error) {
+	if limit == 0 {
+		limit = defaultPage
+	}
+	if limit < 1 || limit > maxPage {
+		return nil, "", fmt.Errorf("%w: limit must be 1 to %d", core.ErrInvalid, maxPage)
+	}
+	list, err := svc.Citations(ctx, p, project, objectID, after, limit+1)
+	if len(list) <= limit {
+		return list, "", err
+	}
+	return list[:limit], list[limit-1].ObjectID, err
 }
 
 // update revises an object of one of types, starting from revision expected so a retry

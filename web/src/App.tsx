@@ -3,10 +3,10 @@ import { downloadZip, ApiError, authStatus, client, live, login, logout, o, OIDC
 import { Editor, type EditTarget } from "./Editor";
 import { CanvasEditor, NewCanvas } from "./Canvas";
 import { ArtifactDetail } from "./ArtifactDetail";
-import { Detail, type Selection } from "./Detail";
+import { Detail, type Follow, type Selection } from "./Detail";
 import { Download, Projects } from "./Projects";
 import { Trash } from "./Trash";
-import { DOCS, ProjectPane, SECTIONS } from "./ProjectPane";
+import { DOCS, ProjectPane, SECTIONS, type SectionName } from "./ProjectPane";
 import { Go } from "./Row";
 import { fromFragment, parsePath, START, TABS, toPath, type Page, type Route, type View } from "./routes";
 import { Clients, type Issued } from "./Clients";
@@ -309,6 +309,7 @@ function SignIn({ connecting, notice, oidcError, resume, onSignedIn, onAuthLost 
 // The pages of the whole workspace, in the header.
 const PLACES = [["home", "Home"], ["global", "Global"], ["artifacts", "Artifacts"]] as const;
 const TAB_ICON = { account: "user", data: "folder", search: "search", trash: "trash" } as const;
+const sectionOf = (type: string): SectionName => (DOCS.includes(type) ? "documents" : "memory");
 const sameSelection = (a: Selection | null | undefined, b: Selection | null | undefined) => a?.objectId === b?.objectId && a?.revision === b?.revision;
 
 function resolve(r: Route | null, cur: View, list: Project[] | null): View | null {
@@ -612,7 +613,18 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
     setView((v) => ({ ...v, projectId: "", selection: null, artifact: "" }));
   };
   const chooseProject = (id: string) => show(id === projectId ? { ...view, page: "project" } : { ...view, page: "project", projectId: id, selection: null, artifact: "" });
-  const select = (s: Selection) => show({ ...view, page: "project", selection: s, artifact: "" });
+  const select = (s: Selection) => show({ ...view, page: "project", projectId: s.projectId ?? projectId, section: s.section ?? section, selection: s, artifact: "" });
+  // The other end of a citation, perhaps in another project; Back returns to the entry it was followed from.
+  function follow(to: Follow, title: string) {
+    const away = !!to.project_id && to.project_id !== projectId;
+    if (away && projects.data && !projects.data.some((x) => x.id === to.project_id)) return setToast({ text: `The project ${to.project} is in the trash.` });
+    select({
+      objectId: to.object_id,
+      revision: to.revision,
+      back: { to: { ...selection!, projectId, section }, title },
+      ...(away ? { projectId: to.project_id, section: sectionOf(to.type) } : {}),
+    });
+  }
   const openArtifact = (id: string, revision = 0) => show({ ...view, page: "project", selection: null, artifact: id, artifactRev: revision });
   const artifactsChanged = useCallback(() => setArtifactsRefresh((n) => n + 1), []);
   const backToList = () => show({ ...view, selection: null, artifact: "" });
@@ -625,7 +637,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
       ? { ...view, page: "global", entry: n.id, entryRev: 0 }
       : n.kind === "artifact"
         ? artifactView({ id: n.id, project_id: n.project_id! })
-        : { ...view, page: "project", projectId: n.project_id!, section: DOCS.includes(n.type ?? "") ? "documents" : "memory", selection: { objectId: n.id, revision: n.revision }, artifact: "" };
+        : { ...view, page: "project", projectId: n.project_id!, section: sectionOf(n.type ?? ""), selection: { objectId: n.id, revision: n.revision }, artifact: "" };
   const artifactView = (x: Pick<Artifact, "id" | "project_id">): View => ({ ...view, page: "project", projectId: x.project_id, section: "artifacts", selection: null, artifact: x.id, artifactRev: 0 });
   const projectView = (id: string): View => (id === projectId ? { ...view, page: "project" } : { ...view, page: "project", projectId: id, selection: null, artifact: "" });
   const homeLinks: HomeLinks = {
@@ -1054,6 +1066,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
                     projectId={project.id}
                     selection={selection}
                     onSelect={select}
+                    onFollow={follow}
                     onEdit={(base) => edit({ base })}
                     onChanged={() => setRefresh((n) => n + 1)}
                     onDeleted={(gone) => {

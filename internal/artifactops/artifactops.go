@@ -205,6 +205,7 @@ type exportedRef struct {
 	Title    string `json:"title"`
 	Section  string `json:"section,omitempty"`
 	Revision int    `json:"revision"`
+	core.ForeignProject
 }
 
 func export(ctx context.Context, arts *core.Artifacts, svc *core.Service, p core.Principal, in exportIn) (Ref, error) {
@@ -289,7 +290,7 @@ func generate(ctx context.Context, svc *core.Service, p core.Principal, projectI
 				continue
 			}
 			e.References = append(e.References, exportedRef{ObjectID: r.ObjectID, Type: r.Type, Title: r.Title,
-				Section: r.Section, Revision: r.CitedRevision})
+				Section: r.Section, Revision: r.CitedRevision, ForeignProject: r.ForeignProject})
 		}
 		b, err := json.Marshal(e)
 		if err != nil {

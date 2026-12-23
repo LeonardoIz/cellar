@@ -363,7 +363,7 @@
      "type": "string"
     },
     "references": {
-     "description": "evidence: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50",
+     "description": "evidence, of this project or another: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50",
      "items": {
       "additionalProperties": false,
       "properties": {
@@ -414,7 +414,7 @@
      "type": "string"
     },
     "references": {
-     "description": "evidence: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50",
+     "description": "evidence, of this project or another: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50",
      "items": {
       "additionalProperties": false,
       "properties": {
@@ -552,7 +552,7 @@
      "type": "string"
     },
     "references": {
-     "description": "evidence: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50",
+     "description": "evidence, of this project or another: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50",
      "items": {
       "additionalProperties": false,
       "properties": {
@@ -615,7 +615,7 @@
      "type": "string"
     },
     "references": {
-     "description": "evidence: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50",
+     "description": "evidence, of this project or another: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50",
      "items": {
       "additionalProperties": false,
       "properties": {
