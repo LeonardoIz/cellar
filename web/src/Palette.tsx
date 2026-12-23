@@ -44,7 +44,7 @@ export function Palette({ api, owner, place, live, projectId, commands, projectN
     setHits([]);
     if (!live || !projectId || !/[\p{L}\p{N}]{2}/u.test(text)) return;
     let current = true;
-    const t = setTimeout(() => api<{ results: SearchHit[] }>(p(projectId, `/search?q=${encodeURIComponent(text)}&limit=8`)).then((r) => current && setHits(r.results), () => {}), 180);
+    const t = setTimeout(() => api<{ results: SearchHit[]; partial?: boolean }>(p(projectId, `/search?q=${encodeURIComponent(text)}&limit=8`)).then((r) => current && setHits(r.partial ? [] : r.results), () => {}), 180);
     return () => ((current = false), clearTimeout(t));
   }, [api, live, projectId, text]);
 

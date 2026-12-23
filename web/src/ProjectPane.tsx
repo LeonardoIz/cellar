@@ -268,6 +268,7 @@ function Rows({ list, current, onSelect, deleter, tools }: { list: Change[]; cur
           meta={
             <>
               {!deleter.selecting && <span className="row-tools">{tools?.(c)}{deleter.button(deletable(c), `doc-${c.object_id}`)}</span>}
+              {c.closed && <span>Done</span>}
               <span>{c.author.name}</span>
               <When at={c.created_at} />
             </>
@@ -277,6 +278,9 @@ function Rows({ list, current, onSelect, deleter, tools }: { list: Change[]; cur
     </ul>
   );
 }
+
+// Finished handoffs go below the open ones.
+const openFirst = (list: Change[]) => [...list.filter((c) => !c.closed), ...list.filter((c) => c.closed)];
 
 function MemoryLists(props: ListProps & Pick<Props, "onNew" | "onDeleted"> & { objects: Objects; active?: string }) {
   const { api, projectId, objects, onNew, onDeleted, current, onSelect, manual, active } = props;
@@ -296,7 +300,7 @@ function MemoryLists(props: ListProps & Pick<Props, "onNew" | "onDeleted"> & { o
               </button>
             </div>
             <Listing state={list} what={m.title.toLowerCase()} manual={manual && m.type === "handoff"} empty={<p>{m.text}</p>}>
-              {(l) => <Rows list={l} current={current} onSelect={onSelect} deleter={deleter} />}
+              {(l) => <Rows list={openFirst(l)} current={current} onSelect={onSelect} deleter={deleter} />}
             </Listing>
           </section>
         );
@@ -411,10 +415,46 @@ function difference(c: LogEntry) {
 }
 const PERIOD: Record<string, number> = { day: 1, week: 7, month: 30 };
 
-// Every change to entries and artifacts, newest first, filtered here without new requests.
+type Page<T> = { list: T[]; next?: string };
+
+// A list loaded newest first in pages. Reloading reads the first page again and keeps the older ones that still follow it.
+function usePages<T>(load: (before: string) => Promise<Page<T>>, key: (x: T) => string, deps: unknown[]) {
+  const shown = useRef<Page<T>>({ list: [] });
+  const older = useRef(false);
+  const state = useLoad(async () => {
+    const before = older.current ? shown.current.next : undefined;
+    older.current = false;
+    const page = await load(before ? `?before=${encodeURIComponent(before)}` : "");
+    const had = shown.current;
+    if (before) {
+      // A reload that ended meanwhile may have moved the end of the list.
+      if (had.next === before) shown.current = { list: [...had.list, ...page.list], next: page.next };
+    } else {
+      const last = page.list.at(-1);
+      const joins = last ? had.list.findIndex((x) => key(x) === key(last)) : -1;
+      const rest = page.next && joins >= 0 ? had.list.slice(joins + 1) : [];
+      shown.current = rest.length ? { list: [...page.list, ...rest], next: had.next } : page;
+    }
+    return shown.current;
+  }, deps);
+  return { ...state, more: () => ((older.current = true), state.reload()) };
+}
+
+// Changes to entries and artifacts, newest first and in pages; the filters cover those loaded.
 function Activity({ api, projectId, current, onSelect, onOpenArtifact, onArtifactsChanged, refresh, artifactsRefresh, manual }: ListProps) {
-  const history = useLoad(() => api<{ changes: Change[] }>(p(projectId, "/history")).then((r) => r.changes), [api, projectId]);
-  const files = useLoad(() => api<{ revisions: Artifact[] }>(p(projectId, "/history/artifacts")).then((r) => r.revisions), [api, projectId]);
+  const history = usePages(
+    (q) => api<{ changes: Change[]; next_before?: string }>(p(projectId, `/history${q}`)).then((r) => ({ list: r.changes, next: r.next_before })),
+    (c) => `${c.object_id}:${c.revision}`,
+    [api, projectId],
+  );
+  const files = usePages(
+    (q) => api<{ revisions: Artifact[]; next_before?: string }>(p(projectId, `/history/artifacts${q}`)).then((r) => ({ list: r.revisions, next: r.next_before })),
+    (a) => `${a.id}:${a.revision}`,
+    [api, projectId],
+  );
+  // The artifacts that can be opened: a change may be about one uploaded before the pages loaded.
+  const openableFiles = useLoad(() => api<{ artifacts: Artifact[] }>(p(projectId, "/artifacts")).then((r) => r.artifacts), [api, projectId]);
+  useRefresh(artifactsRefresh, openableFiles.reload);
   useRefresh(refresh, history.reload);
   // Renames, page changes, deletions and restorations leave no revision: the newest 200.
   const log = useLoad(() => api<{ changes: LogEntry[] }>(`/log?limit=200&project=${encodeURIComponent(projectId)}`).then((r) => r.changes), [api, projectId]);
@@ -440,7 +480,7 @@ function Activity({ api, projectId, current, onSelect, onOpenArtifact, onArtifac
 
   const all = useMemo(() => {
     const out: Entry[] = [];
-    for (const c of history.data ?? [])
+    for (const c of history.data?.list ?? [])
       out.push({
         key: `o:${c.object_id}:${c.revision}`,
         id: c.object_id,
@@ -453,7 +493,7 @@ function Activity({ api, projectId, current, onSelect, onOpenArtifact, onArtifac
         open: () => onSelect({ objectId: c.object_id, revision: c.revision }),
         tag: <TypeTag type={c.type} format={c.format} />,
       });
-    for (const a of files.data ?? [])
+    for (const a of files.data?.list ?? [])
       out.push({
         key: `a:${a.id}:${a.revision}`,
         id: a.id,
@@ -466,7 +506,7 @@ function Activity({ api, projectId, current, onSelect, onOpenArtifact, onArtifac
         open: () => onOpenArtifact(a.id, a.revision),
         tag: <span className="tag">File</span>,
       });
-    const openable = new Set((files.data ?? []).map((a) => a.id)); // the ones that can be opened
+    const openable = new Set((openableFiles.data ?? []).map((a) => a.id));
     for (const c of log.data ?? [])
       out.push({
         key: `l:${c.id}`,
@@ -482,8 +522,10 @@ function Activity({ api, projectId, current, onSelect, onOpenArtifact, onArtifac
         detail: difference(c),
         undo: c.revertible ? c.id : undefined,
       });
-    return out.sort((a, b) => b.at.localeCompare(a.at));
-  }, [history.data, files.data, log.data, onSelect, onOpenArtifact]);
+    // Show nothing older than the end of a list that has more: something in between may be missing.
+    const from = [history.data?.next && history.data.list.at(-1)?.created_at, files.data?.next && files.data.list.at(-1)?.created_at].filter(Boolean).sort().at(-1) ?? "";
+    return out.filter((e) => e.at >= from).sort((a, b) => b.at.localeCompare(a.at));
+  }, [history.data, files.data, openableFiles.data, log.data, onSelect, onOpenArtifact]);
 
   const authors = useMemo(() => [...new Set(all.map((e) => e.author))].sort(), [all]);
   const since = filter.period ? Date.now() - PERIOD[filter.period] * 86_400_000 : 0;
@@ -497,6 +539,7 @@ function Activity({ api, projectId, current, onSelect, onOpenArtifact, onArtifac
     days.at(-1)![1].push(e);
   }
   const failed = history.error ?? files.error ?? log.error;
+  const more = !!(history.data?.next || files.data?.next);
   const state = {
     data: history.data && files.data && log.data ? shown : null,
     error: failed,
@@ -535,7 +578,7 @@ function Activity({ api, projectId, current, onSelect, onOpenArtifact, onArtifac
         what="activity"
         manual={manual}
         empty={<p>{filtered ? "No changes match these filters." : "No activity in this project yet."}</p>}
-        summary={filtered ? (l) => `${plural(l.length, "change")} of ${all.length}` : undefined}
+        summary={filtered ? (l) => `${plural(l.length, "change")} of ${more ? "the latest " : ""}${all.length}` : undefined}
       >
         {() =>
           days.map(([day, items]) => (
@@ -567,13 +610,18 @@ function Activity({ api, projectId, current, onSelect, onOpenArtifact, onArtifac
           ))
         }
       </Listing>
+      {more && !state.error && (
+        <button className="secondary" disabled={state.loading} onClick={() => (history.data?.next && history.more(), files.data?.next && files.more())}>
+          Show older changes
+        </button>
+      )}
     </>
   );
 }
 
 function Search({ api, projectId, current, onSelect, refresh, query, active, canvases, semantic, onSearchSettings, onClear, manual }: ListProps & { query: string; canvases: Set<string>; active?: string; semantic: Semantic; onSearchSettings: () => void; onClear: () => void }) {
   const res = useLoad(
-    () => api<{ results: SearchHit[]; search_modes?: SearchMode[] }>(p(projectId, `/search?q=${encodeURIComponent(query)}&limit=${SEARCH_LIMIT}`)),
+    () => api<{ results: SearchHit[]; search_modes?: SearchMode[]; partial?: boolean }>(p(projectId, `/search?q=${encodeURIComponent(query)}&limit=${SEARCH_LIMIT}`)),
     [api, projectId, query],
   );
   const hits = { ...res, data: res.data?.results ?? null };
@@ -591,7 +639,9 @@ function Search({ api, projectId, current, onSelect, refresh, query, active, can
       </div>
       <div className="search-scope">
         <p className="hint search-modes">
-          {!res.data ? "" : hybrid
+          {!res.data ? "" : res.data.partial
+            ? "Nothing has every word. These results have some of them."
+            : hybrid
             ? `Local and semantic matches${active ? ` via ${active}` : ""}: some results match in meaning without every word.`
             : active
               ? "Local matches only this time: the semantic provider added nothing, failed or was too slow."
@@ -606,7 +656,7 @@ function Search({ api, projectId, current, onSelect, refresh, query, active, can
           <>
             <p>No current revisions match “{query}”.</p>
             <p>
-              {hybrid ? "Nothing matched by words or meaning." : "Every word must appear."} Older revisions and the trash are not searchable.
+              {hybrid ? "Nothing matched by words or meaning." : "None of the words appear."} Older revisions and the trash are not searchable.
             </p>
           </>
         }

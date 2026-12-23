@@ -111,7 +111,7 @@ func TestHandoffScenario(t *testing.T) {
 		wantErr(t, err, ErrNotFound)
 		_, err = f.svc.ListRevisions(ctx, c, hs, note.ID)
 		wantErr(t, err, ErrNotFound)
-		_, err = f.svc.History(ctx, c, hs)
+		_, err = f.svc.History(ctx, c, hs, "", 0)
 		wantErr(t, err, ErrForbidden)
 	}
 	if got := must(f.svc.ListObjects(ctx, f.owner, hs, "", false)); len(got) != 5 {
@@ -135,7 +135,7 @@ func TestHandoffScenario(t *testing.T) {
 	if got := must(f.svc.ListObjects(ctx, f.b, hs, "", false)); len(got) != 3 {
 		t.Fatalf("finding, handoff and report should remain, got %+v", got)
 	}
-	history := must(f.svc.History(ctx, f.owner, hs))
+	history := must(f.svc.History(ctx, f.owner, hs, "", 0))
 	if h := history[0]; h.ObjectID != decision.ID || h.Action != "undo" || h.Undoes != 1 || h.Author.Kind != KindOwner {
 		t.Fatalf("latest history = %+v", h)
 	}

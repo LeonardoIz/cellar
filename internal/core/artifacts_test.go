@@ -472,10 +472,10 @@ func TestArtifactLibrary(t *testing.T) {
 	if _, err := big.Revisions(f.ctx, f.b, f.q.ID, x.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("revisions through another project: %v", err)
 	}
-	if _, err := big.History(f.ctx, f.a, f.p.ID); !errors.Is(err, ErrForbidden) {
+	if _, err := big.History(f.ctx, f.a, f.p.ID, "", 0); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("client history: %v", err)
 	}
-	if h := must(big.History(f.ctx, f.owner, f.p.ID)); len(h) != 2 || h[0].Revision != 2 {
+	if h := must(big.History(f.ctx, f.owner, f.p.ID, "", 0)); len(h) != 2 || h[0].Revision != 2 {
 		t.Fatalf("history: %+v", h)
 	}
 	if _, _, err := big.Content(f.ctx, f.a, f.p.ID, x.ID, 1); !errors.Is(err, ErrForbidden) {

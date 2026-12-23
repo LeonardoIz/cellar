@@ -176,11 +176,17 @@ func (a *api) listArtifactRevisions(w http.ResponseWriter, r *http.Request, p co
 }
 
 func (a *api) artifactHistory(w http.ResponseWriter, r *http.Request, p core.Principal) {
-	if _, ok := strictQuery(w, r); !ok {
+	before, limit, ok := historyQuery(w, r)
+	if !ok {
 		return
 	}
-	list, err := a.arts.History(r.Context(), p, r.PathValue("project"))
-	a.respond(w, r, http.StatusOK, map[string]any{"revisions": list}, err)
+	list, err := a.arts.History(r.Context(), p, r.PathValue("project"), before, limit+1)
+	out := map[string]any{"revisions": list}
+	if len(list) > limit {
+		last := list[limit-1]
+		out["revisions"], out["next_before"] = list[:limit], core.HistoryCursor(last.CreatedAt, last.ID, last.Revision)
+	}
+	a.respond(w, r, http.StatusOK, out, err)
 }
 
 // artifactContent returns one revision's bytes as base64 inside JSON, so the application

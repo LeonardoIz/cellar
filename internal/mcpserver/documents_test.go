@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -289,6 +290,32 @@ func TestCanvasRelay(t *testing.T) {
 	if got := must(e.svc.GetObject(ctx, e.owner, pj, h.ID, 0)); got.Fields["next_action"] != "Install part" || got.Fields["progress"] != "Diagnosed" || got.Title != "Swap P-2" {
 		t.Fatalf("handoff %+v", got.Fields)
 	}
+	// Closing keeps the rest, and a later update keeps it closed until it is opened again.
+	for i, step := range []struct {
+		args   map[string]any
+		closed string
+	}{{map[string]any{"closed": true}, core.StatusDone}, {map[string]any{"progress": "Installed"}, core.StatusDone}, {map[string]any{"closed": false}, ""}} {
+		step.args["project"], step.args["object_id"], step.args["expected_revision"] = pj, h.ID, i+2
+		ok(t, b, "execute", exec("memory.update", step.args), &f)
+		if got := must(e.svc.GetObject(ctx, e.owner, pj, h.ID, 0)); got.Fields[core.FieldStatus] != step.closed || got.Fields["next_action"] != "Install part" {
+			t.Fatalf("step %d: handoff %+v", i, got.Fields)
+		}
+	}
+	fails(t, b, "execute", exec("memory.update", map[string]any{"project": pj, "object_id": finding.ID, "expected_revision": 2, "closed": true}), "invalid:")
+	var objects struct {
+		Objects   []core.Change
+		NextAfter string `json:"next_after"`
+	}
+	ok(t, b, "execute", exec("objects.list", map[string]any{"project": pj, "limit": 1}), &objects)
+	first := slices.Clone(objects.Objects)
+	if len(first) != 1 || objects.NextAfter != first[0].ObjectID {
+		t.Fatalf("first page %+v", objects)
+	}
+	ok(t, b, "execute", exec("objects.list", map[string]any{"project": pj, "after": objects.NextAfter, "limit": 200}), &objects)
+	if len(objects.Objects) == 0 || objects.Objects[0].ObjectID <= first[0].ObjectID {
+		t.Fatalf("second page %+v", objects)
+	}
+	fails(t, b, "execute", exec("objects.list", map[string]any{"project": pj, "limit": 201}), "invalid:")
 	fails(t, b, "execute", exec("memory.update", map[string]any{"project": pj, "object_id": finding.ID, "expected_revision": 2, "next_action": "x"}), "invalid:")
 	fails(t, b, "execute", exec("memory.update", map[string]any{"project": pj, "object_id": doc.ObjectID, "expected_revision": 2, "body": "x"}), "invalid:")
 

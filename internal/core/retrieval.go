@@ -44,7 +44,7 @@ func reindex(ctx context.Context, tx *sql.Tx, objectID string) error {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO search_fts (rowid, title, body)
-		SELECT ?, r.title, r.body || coalesce(char(10) || (SELECT group_concat(value, char(10)) FROM json_each(r.fields) WHERE key <> 'canvas'), '')
+		SELECT ?, r.title, r.body || coalesce(char(10) || (SELECT group_concat(value, char(10)) FROM json_each(r.fields) WHERE key NOT IN ('canvas', 'status')), '')
 		FROM objects o JOIN revisions r ON r.object_id = o.id AND r.revision = o.current_revision WHERE o.id = ?`, docID, objectID)
 	return err
 }
@@ -198,10 +198,12 @@ type SearchHit struct {
 type SearchResult struct {
 	Results     []SearchHit `json:"results"`
 	SearchModes []string    `json:"search_modes"`
+	// Partial is set when nothing contains every word: the results contain some of them.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // Search finds objects in a project whose current revision contains every word of
-// query, ranked by BM25 with titles weighted above bodies. Clients never see notes.
+// query, or some of them if none contains all, ranked by BM25 with titles weighted above bodies. Clients never see notes.
 // limit 0 means the default.
 func (s *Service) Search(ctx context.Context, actor Principal, projectRef, query string, limit int) (SearchResult, error) {
 	return s.search(ctx, actor, projectRef, query, limit, nil)
@@ -226,8 +228,9 @@ func (s *Service) search(ctx context.Context, actor Principal, projectRef, query
 		return SearchResult{}, err
 	}
 	if r == nil {
-		hits, err := s.match(ctx, s.db.Read, actor, p.ID, phrases, "AND", limit)
-		return SearchResult{Results: hits, SearchModes: []string{ModeFTS5}}, err
+		res := SearchResult{SearchModes: []string{ModeFTS5}}
+		res.Results, res.Partial, err = s.matchAny(ctx, actor, p.ID, phrases, limit)
+		return res, err
 	}
 	// Both lists offer more candidates than the limit, so fusion can reorder them.
 	cand := min(max(2*limit, 20), maxSearchLimit)
@@ -236,6 +239,10 @@ func (s *Service) search(ctx context.Context, actor Principal, projectRef, query
 		return SearchResult{}, err
 	}
 	res := SearchResult{Results: []SearchHit{}, SearchModes: []string{ModeFTS5}}
+	if len(fts) == 0 && len(fresh) == 0 {
+		res.Results, res.Partial, err = s.matchAny(ctx, actor, p.ID, phrases, limit)
+		return res, err
+	}
 	used := false
 	for _, h := range fuse(fts, fresh) {
 		if len(res.Results) == limit {
@@ -256,6 +263,17 @@ func (s *Service) search(ctx context.Context, actor Principal, projectRef, query
 		res.SearchModes = append(res.SearchModes, ModeSemantic)
 	}
 	return res, nil
+}
+
+// matchAny finds objects matching every phrase or, if none does, some of them, and reports
+// which.
+func (s *Service) matchAny(ctx context.Context, actor Principal, projectID string, phrases []string, limit int) ([]SearchHit, bool, error) {
+	hits, err := s.match(ctx, s.db.Read, actor, projectID, phrases, "AND", limit)
+	if err != nil || len(hits) > 0 || len(phrases) == 1 {
+		return hits, false, err
+	}
+	hits, err = s.match(ctx, s.db.Read, actor, projectID, phrases, "OR", limit)
+	return hits, len(hits) > 0, err
 }
 
 // match finds objects matching phrases joined by op within one project, best first.
@@ -349,12 +367,17 @@ var contextGroups = []struct {
 	max int
 }{{TypeHandoff, 20}, {TypeDecision, 30}, {TypeFinding, 30}, {TypeDocument, 20}}
 
+// openDocs selects a project's current objects of one type, without finished handoffs.
+const openDocs = `search_docs d JOIN objects o ON o.id = d.object_id
+	JOIN revisions r ON r.object_id = o.id AND r.revision = o.current_revision
+	WHERE d.project_id = ? AND d.type = ? AND d.live = 1 AND NOT ` + closedColumn
+
 // textCaps are the excerpt lengths in runes tried, longest first, until an item fits.
 var textCaps = []int{800, 240, 60, 0}
 
 // Context returns a compact JSON summary of a project for resuming work, at most
 // maxTokens cl100k_base tokens including all metadata (0 means DefaultContextTokens).
-// The project's skills are named first. Handoffs follow, then decisions, findings and documents. Within each group,
+// The project's skills are named first. Open handoffs follow, then decisions, findings and documents. Within each group,
 // matches for task come first, documents cited by earlier items next, then the most
 // recently changed. Private notes are never included. Whatever does not fit is
 // counted in omitted, listed in more while space remains, and sets truncated.
@@ -422,7 +445,7 @@ func (s *Service) context(ctx context.Context, actor Principal, projectRef, task
 	total := 0
 	for _, g := range contextGroups {
 		var n int
-		if err := s.db.Read.QueryRowContext(ctx, `SELECT count(*) FROM search_docs WHERE project_id = ? AND type = ? AND live = 1`,
+		if err := s.db.Read.QueryRowContext(ctx, `SELECT count(*) FROM `+openDocs,
 			p.ID, g.typ).Scan(&n); err != nil {
 			return nil, err
 		}
@@ -478,7 +501,7 @@ func (s *Service) context(ctx context.Context, actor Principal, projectRef, task
 			if err != nil {
 				return nil, err
 			}
-			if o.Removed || o.Type != g.typ {
+			if o.Removed || o.Type != g.typ || o.Fields[FieldStatus] == StatusDone {
 				continue
 			}
 			item := ContextItem{ID: o.ID, Revision: o.Revision, Title: o.Title,
@@ -606,8 +629,7 @@ func itemTokens(v any) int {
 
 // recent returns the IDs of up to n live objects of a type, most recently changed first.
 func (s *Service) recent(ctx context.Context, projectID, typ string, n int) ([]string, error) {
-	rows, err := s.db.Read.QueryContext(ctx, `SELECT object_id FROM search_docs
-		WHERE project_id = ? AND type = ? AND live = 1 ORDER BY updated_at DESC, id DESC LIMIT ?`, projectID, typ, n)
+	rows, err := s.db.Read.QueryContext(ctx, `SELECT d.object_id FROM `+openDocs+` ORDER BY d.updated_at DESC, d.id DESC LIMIT ?`, projectID, typ, n)
 	if err != nil {
 		return nil, err
 	}

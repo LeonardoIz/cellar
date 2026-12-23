@@ -29,10 +29,14 @@ const (
 
 type listIn struct {
 	Project string `json:"project" jsonschema:"project slug or ID"`
+	After   string `json:"after,omitempty" jsonschema:"canvas ID to continue after; pass next_after from the previous page"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"1 to 200, default 50"`
 }
 
 type listOut struct {
 	Canvases []core.Change `json:"canvases"`
+	// NextAfter is set when more canvases remain.
+	NextAfter string `json:"next_after,omitempty"`
 }
 
 type region struct {
@@ -105,6 +109,7 @@ type updateIn struct {
 	References       *[]core.RefInput `json:"references,omitempty" jsonschema:"replaces every reference; absent keeps them pinned as they are"`
 	NextAction       *string          `json:"next_action,omitempty" jsonschema:"handoffs only: new next action; absent keeps it"`
 	Progress         *string          `json:"progress,omitempty" jsonschema:"handoffs only: new progress; absent keeps it, empty clears it"`
+	Closed           *bool            `json:"closed,omitempty" jsonschema:"handoffs only: true once its work is done, so context leaves it out; false opens it again; absent keeps it"`
 	IdempotencyKey   string           `json:"idempotency_key,omitempty" jsonschema:"retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters"`
 }
 
@@ -142,10 +147,10 @@ func Operations(svc *core.Service) []registry.Operation {
 		return o
 	}
 	return []registry.Operation{
-		registry.New(op("canvases.list", "List a project's current canvases with ID, revision, title and author. Read one with canvases.read.", false, registry.MaxOutputBytes),
+		registry.New(op("canvases.list", "List a project's current canvases with ID, revision, title and author, in pages. Read one with canvases.read.", false, registry.MaxOutputBytes),
 			func(ctx context.Context, p core.Principal, in listIn) (listOut, error) {
-				all, err := svc.ListObjects(ctx, p, in.Project, "", false)
-				return listOut{slices.DeleteFunc(all, func(c core.Change) bool { return c.Format != core.FormatCanvas })}, err
+				list, next, err := ListPage(ctx, svc, p, in.Project, core.ListOptions{Format: core.FormatCanvas, After: in.After, Limit: in.Limit})
+				return listOut{list, next}, err
 			}),
 		registry.New(op("canvases.read", "Read a canvas revision's elements in pages, optionally only given IDs or a region. Pass the returned revision and next_offset to continue.", false, readLimit),
 			func(ctx context.Context, p core.Principal, in readIn) (readOut, error) {
@@ -170,11 +175,33 @@ func Operations(svc *core.Service) []registry.Operation {
 			func(ctx context.Context, p core.Principal, in updateIn) (writeOut, error) {
 				return compact(update(ctx, svc, p, in, core.TypeDocument))
 			}),
-		registry.New(op("memory.update", "Revise a finding, decision or handoff at expected_revision; attributes left out are kept. Returns the new revision.", true, writeLimit),
+		registry.New(op("memory.update", "Revise a finding, decision or handoff at expected_revision; attributes left out are kept. Set closed on a handoff once its work is done. Returns the new revision.", true, writeLimit),
 			func(ctx context.Context, p core.Principal, in updateIn) (writeOut, error) {
 				return compact(update(ctx, svc, p, in, core.TypeFinding, core.TypeDecision, core.TypeHandoff))
 			}),
 	}
+}
+
+const (
+	defaultPage = 50
+	maxPage     = 200
+)
+
+// ListPage returns one page of a project's objects and the ID to continue after, if any.
+func ListPage(ctx context.Context, svc *core.Service, p core.Principal, project string, opt core.ListOptions) ([]core.Change, string, error) {
+	if opt.Limit == 0 {
+		opt.Limit = defaultPage
+	}
+	if opt.Limit < 1 || opt.Limit > maxPage {
+		return nil, "", fmt.Errorf("%w: limit must be 1 to %d", core.ErrInvalid, maxPage)
+	}
+	n := opt.Limit
+	opt.Limit++ // one extra row tells whether another page exists
+	list, err := svc.ListObjectsPage(ctx, p, project, opt)
+	if len(list) <= n {
+		return list, "", err
+	}
+	return list[:n], list[n-1].ObjectID, err
 }
 
 // update revises an object of one of types, starting from revision expected so a retry
@@ -200,8 +227,8 @@ func update(ctx context.Context, svc *core.Service, p core.Principal, in updateI
 	if !slices.Contains(types, cur.Type) || cur.Format != core.FormatMarkdown {
 		return core.Object{}, fmt.Errorf("%w: this operation revises a Markdown %v, not a %s %s", core.ErrInvalid, types, cur.Format, cur.Type)
 	}
-	if cur.Type != core.TypeHandoff && (in.NextAction != nil || in.Progress != nil) {
-		return core.Object{}, fmt.Errorf("%w: next_action and progress apply only to handoffs", core.ErrInvalid)
+	if cur.Type != core.TypeHandoff && (in.NextAction != nil || in.Progress != nil || in.Closed != nil) {
+		return core.Object{}, fmt.Errorf("%w: next_action, progress and closed apply only to handoffs", core.ErrInvalid)
 	}
 	d := core.Draft{Type: cur.Type, Title: cur.Title, Body: cur.Body, Fields: cur.Fields, References: []core.RefInput{}}
 	for _, r := range cur.References {
@@ -219,11 +246,18 @@ func update(ctx context.Context, svc *core.Service, p core.Principal, in updateI
 	}
 	if cur.Type == core.TypeHandoff {
 		next, progress := d.Fields["next_action"], d.Fields["progress"]
+		closed := d.Fields[core.FieldStatus] == core.StatusDone
+		if in.Closed != nil {
+			closed = *in.Closed
+		}
 		set(&next, in.NextAction)
 		set(&progress, in.Progress)
 		d.Fields = map[string]string{"next_action": next}
 		if progress != "" {
 			d.Fields["progress"] = progress
+		}
+		if closed {
+			d.Fields[core.FieldStatus] = core.StatusDone
 		}
 	}
 	return svc.UpdateObject(ctx, p, in.Project, in.ObjectID, in.IdempotencyKey, in.ExpectedRevision, d)

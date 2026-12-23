@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -94,7 +95,7 @@ func TestSearchScopeAndPrivacy(t *testing.T) {
 		res.SearchModes[0] != ModeFTS5 {
 		t.Fatalf("drifts = %+v", res)
 	}
-	if got := hitIDs(t, f, f.b, "4 mm drifts"); len(got) != 0 {
+	if got := hitIDs(t, f, f.b, "4-mm"); slices.Contains(got, objs["report"].ID) {
 		t.Fatalf("superseded report text still indexed: %v", got)
 	}
 

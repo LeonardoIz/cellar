@@ -24,7 +24,7 @@ import (
 )
 
 // Version is reported in the MCP initialize result.
-const Version = "0.2.1"
+const Version = "0.3.0"
 
 const maxBodyBytes = 1 << 20
 
@@ -159,7 +159,7 @@ func (s *server) register(srv *mcp.Server) {
 			return s.svc.HybridContext(ctx, p, in.Project, in.Task, in.MaxTokens, s.sem)
 		})
 	add(s, srv, &mcp.Tool{Name: "search", Annotations: &retrieval,
-		Description: "Search current project objects, best first. If enabled by the owner, an embedding provider receives the query. Returns {results, search_modes} with fts5 and any semantic contribution."},
+		Description: "Search current project objects, best first. If enabled by the owner, an embedding provider receives the query. Returns {results, search_modes} with fts5 and any semantic contribution. partial means nothing has every word, only some."},
 		func(ctx context.Context, p core.Principal, in searchIn) ([]byte, error) {
 			return encode(s.svc.HybridSearch(ctx, p, in.Project, in.Query, in.Limit, s.sem))
 		})

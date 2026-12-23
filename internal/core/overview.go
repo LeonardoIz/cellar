@@ -25,6 +25,7 @@ type OverviewNode struct {
 	Format    string    `json:"format,omitempty"`     // objects: markdown or canvas
 	MediaType string    `json:"media_type,omitempty"` // artifacts: declared media type
 	Title     string    `json:"title"`                // artifacts: filename
+	Closed    bool      `json:"closed,omitempty"`     // a finished handoff
 	Revision  int       `json:"revision"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -73,16 +74,16 @@ func (s *Service) Overview(ctx context.Context, actor Principal, projectRef stri
 		ov.ProjectID = p.ID
 	}
 	rows, err := s.db.Read.QueryContext(ctx, `
-		SELECT 'object', o.id, o.project_id, o.type, `+formatColumn+`, '', r.title, o.current_revision, r.created_at
+		SELECT 'object', o.id, o.project_id, o.type, `+formatColumn+`, '', r.title, o.current_revision, r.created_at, `+closedColumn+`
 		FROM objects o JOIN revisions r ON r.object_id = o.id AND r.revision = o.current_revision
 		WHERE r.removed = 0 AND (?1 = '' OR o.project_id = ?1) AND `+inLiveProject+`
 		UNION ALL
-		SELECT 'artifact', a.id, a.project_id, '', '', r.declared_media_type, r.filename, a.current_revision, r.created_at
+		SELECT 'artifact', a.id, a.project_id, '', '', r.declared_media_type, r.filename, a.current_revision, r.created_at, 0
 		FROM artifacts a JOIN artifact_revisions r ON r.artifact_id = a.id AND r.revision = a.current_revision
 		JOIN projects j ON j.id = a.project_id AND j.trashed_at IS NULL
 		WHERE a.trashed_at IS NULL AND (?1 = '' OR a.project_id = ?1)
 		UNION ALL
-		SELECT 'global', e.id, '', e.kind, '', '', r.title, e.current_revision, r.created_at
+		SELECT 'global', e.id, '', e.kind, '', '', r.title, e.current_revision, r.created_at, 0
 		FROM global_entries e JOIN global_revisions r ON r.entry_id = e.id AND r.revision = e.current_revision
 		WHERE r.removed = 0 AND ?1 = ''
 		ORDER BY 9 DESC, 1, 2 LIMIT ?2`, ov.ProjectID, limit+1)
@@ -93,7 +94,7 @@ func (s *Service) Overview(ctx context.Context, actor Principal, projectRef stri
 	for rows.Next() {
 		var n OverviewNode
 		var updated string
-		if err := rows.Scan(&n.Kind, &n.ID, &n.ProjectID, &n.Type, &n.Format, &n.MediaType, &n.Title, &n.Revision, &updated); err != nil {
+		if err := rows.Scan(&n.Kind, &n.ID, &n.ProjectID, &n.Type, &n.Format, &n.MediaType, &n.Title, &n.Revision, &updated, &n.Closed); err != nil {
 			return Overview{}, err
 		}
 		if n.UpdatedAt, err = parseTime(updated); err != nil {

@@ -34,7 +34,7 @@ You need Docker on `linux/amd64`. Choose your own password:
 docker run -d --name cellar -p 127.0.0.1:8080:8080 -v cellar-data:/data \
   -e CELLAR_PUBLIC_URL=http://localhost:8080 \
   -e CELLAR_USERNAME=me -e CELLAR_PASSWORD='choose-a-password' \
-  ghcr.io/leonardoiz/cellar:0.2.1
+  ghcr.io/leonardoiz/cellar:0.3.0
 ```
 
 Open <http://localhost:8080>, sign in and create a project. Then connect an agent, which opens the browser for you to approve it:
