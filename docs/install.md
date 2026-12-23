@@ -63,7 +63,7 @@ A new version can change the database when it starts, and an older version then 
 
 To go back, [restore](backup.md#restore) that backup with the version that made it.
 
-The tag `latest` follows stable releases. A version number such as `0.3.0` never changes, so prefer it.
+The tag `latest` follows stable releases. A version number such as `0.4.0` never changes, so prefer it.
 
 ## Without a password or SSO
 
