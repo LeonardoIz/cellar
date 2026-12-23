@@ -168,7 +168,7 @@ func (s *Service) CreateObject(ctx context.Context, actor Principal, projectRef,
 		return Object{}, err
 	}
 	return s.mutate(ctx, actor, projectRef, idemKey, []any{"create", d}, func(tx *sql.Tx, p Project, now string) (string, int, error) {
-		refs, err := resolveDraft(ctx, tx, actor, p.ID, &d)
+		refs, err := resolveDraft(ctx, tx, actor, p.ID, "", &d)
 		if err != nil {
 			return "", 0, err
 		}
@@ -212,7 +212,7 @@ func (s *Service) UpdateObject(ctx context.Context, actor Principal, projectRef,
 		if h.removed {
 			return "", 0, &ConflictError{h.current, "the object is in the trash, restore it first"}
 		}
-		refs, err := resolveDraft(ctx, tx, actor, p.ID, &d)
+		refs, err := resolveDraft(ctx, tx, actor, p.ID, objectID, &d)
 		if err != nil {
 			return "", 0, err
 		}

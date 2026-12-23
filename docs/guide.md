@@ -50,7 +50,7 @@ Revoking a client is permanent and stops it at its next request. What it wrote k
 
 ## Delete and restore
 
-**Delete…** moves a project, artifact or entry to **Settings**, **Trash** for 30 days, with its history. After that it is gone for good. If other entries cite it, they keep its title. The slug of a project stays taken while the project is in the trash.
+**Delete…** moves a project, artifact or entry to **Settings**, **Trash** for 30 days, with its history. After that it is gone for good. If other entries cite it, they keep its title. A canvas with an image of a deleted artifact shows it as unavailable. The slug of a project stays taken while the project is in the trash.
 
 The trash is in the same database as everything else, so it does not replace a [backup](backup.md).
 
