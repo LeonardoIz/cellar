@@ -5,6 +5,7 @@ import { deleteEntry, useDeleter, type Deletable, type Deleter } from "./Delete"
 import type { EditTarget } from "./Editor";
 import { family, fileSize, Icon as ArtIcon, Thumb, Uploader } from "./artifacts";
 import { ContextPreview } from "./Memory";
+import { OutdatedCitations } from "./Outdated";
 import { SemanticToggle, type Semantic } from "./Semantic";
 import { MAX_FOLDER, setFolder, toggleFavorite, usePrefs } from "./prefs";
 import { Row } from "./Row";
@@ -44,6 +45,7 @@ type ListProps = {
 
 type Props = ListProps & {
   title: string;
+  elsewhere: number; // changes with any project: a target cited from here may live in another
   section: SectionName;
   onSection: (s: SectionName) => void;
   onNew: (target: EditTarget) => void;
@@ -102,6 +104,11 @@ export function ProjectPane(props: Props) {
           </button>
         ))}
       </nav>
+
+      {/* Hidden rather than unmounted, so changing section or searching asks nothing again. */}
+      <div hidden={!!query || (section !== "documents" && section !== "memory")}>
+        <OutdatedCitations api={api} projectId={projectId} refresh={refresh + props.elsewhere} manual={props.manual} onSelect={props.onSelect} />
+      </div>
 
       {query ? (
         <Search key={query} {...props} canvases={new Set(objects.data?.filter((c) => c.format === "canvas").map((c) => c.object_id))} query={query} active={active} semantic={semantic} onSearchSettings={onSearchSettings} onClear={() => (clear(), document.getElementById("project-title")?.focus())} />

@@ -1007,6 +1007,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
                   onNew={edit}
                   onDeleted={onDeleted}
                   refresh={refresh}
+                  elsewhere={homeRefresh.overview}
                   artifactsRefresh={artifactsRefresh}
                   manual={liveStatus !== "live"}
                   semantic={semantic}

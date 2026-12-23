@@ -52,6 +52,15 @@ export type Reference = {
 export type Foreign = { project_id?: string; project?: string; project_slug?: string };
 // GET /objects/{id}/citations: an entry whose current revision cites this one.
 export type Citation = { object_id: string; type: string; format: Format; title: string; revision: number; cited_revision: number; outdated: boolean } & Foreign;
+// GET /citations/outdated: one reference to a revision its target has left behind.
+export type OutdatedCitation = {
+  object_id: string;
+  type: string;
+  format: Format;
+  title: string;
+  revision: number;
+  target: { object_id: string; type: string; title: string; section?: string; cited_revision: number; current_revision: number; section_missing?: boolean } & Foreign;
+};
 export type CellarObject = {
   id: string;
   type: string;
