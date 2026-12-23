@@ -271,6 +271,112 @@ func TestMigratesV1Database(t *testing.T) {
 	}
 }
 
+// Opening an older database keeps a copy of it as it was, which the old version can open.
+func TestUpgradeKeepsCopy(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path := filepath.Join(dir, UpgradeCopy)
+	open(t, dir).Close()
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a new installation has a copy: %v", err)
+	}
+
+	dir = t.TempDir()
+	path = filepath.Join(dir, UpgradeCopy)
+	old := len(migrations) - 1
+	if err := CreateVersion(ctx, dir, old); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", filepath.Join(dir, "cellar.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`INSERT INTO projects (id, slug, name, created_at) VALUES ('p1', 'demo', 'Demo', 'now')`); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+	if err := os.WriteFile(path+".123", []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db := open(t, dir)
+	if db.UpgradedFrom != old {
+		t.Fatalf("upgraded from %d, want %d", db.UpgradedFrom, old)
+	}
+	db.Close()
+	if files, _ := filepath.Glob(path + "*"); len(files) != 1 {
+		t.Fatalf("copies %v", files)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("copy %v, %v", fi, err)
+	}
+	back := t.TempDir()
+	if err := os.Rename(path, filepath.Join(back, "cellar.db")); err != nil {
+		t.Fatal(err)
+	}
+	ro, err := OpenVersion(ctx, back, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	var name string
+	if err := ro.QueryRow(`SELECT name FROM projects`).Scan(&name); err != nil || name != "Demo" {
+		t.Fatalf("copy holds %q, %v", name, err)
+	}
+
+	// Nothing to upgrade: no copy, so the last one is not replaced.
+	db = open(t, dir)
+	defer db.Close()
+	if _, err := os.Stat(path); db.UpgradedFrom != 0 || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("copied without an upgrade: %d, %v", db.UpgradedFrom, err)
+	}
+}
+
+func TestUpgradeStopsWithoutCopy(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	old := len(migrations) - 1
+	if err := CreateVersion(ctx, dir, old); err != nil {
+		t.Fatal(err)
+	}
+	// A directory in the way makes the copy fail.
+	if err := os.MkdirAll(filepath.Join(dir, UpgradeCopy, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if db, err := Open(ctx, dir); err == nil {
+		db.Close()
+		t.Fatal("upgraded without a copy")
+	}
+	ro, err := OpenVersion(ctx, dir, old)
+	if err != nil {
+		t.Fatalf("the database changed: %v", err)
+	}
+	ro.Close()
+}
+
+func TestRemoveUpgradeCopy(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, UpgradeCopy)
+	now := time.Now()
+	if err := RemoveUpgradeCopy(dir, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveUpgradeCopy(dir, now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("recent copy: %v", err)
+	}
+	if err := RemoveUpgradeCopy(dir, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("old copy: %v", err)
+	}
+}
+
 // A version 2 database gets a search index holding the current revision of every
 // unremoved object, including handoff fields, and nothing from older revisions.
 func TestMigrationBackfillsSearchIndex(t *testing.T) {

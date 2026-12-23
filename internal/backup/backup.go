@@ -26,7 +26,6 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
-	sqlite "modernc.org/sqlite"
 
 	"github.com/LeonardoIz/cellar/internal/blobs"
 	"github.com/LeonardoIz/cellar/internal/bundle"
@@ -130,59 +129,16 @@ func copyDatabase(ctx context.Context, db *sql.DB, path string) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	conn, err := db.Conn(ctx)
-	if err != nil {
+	if err := store.Copy(ctx, db, path, stepPages, testHookSnapshot, testHookStep); err != nil {
 		return err
 	}
-	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, `BEGIN`); err != nil {
-		return err
-	}
-	defer conn.ExecContext(context.Background(), `ROLLBACK`)
-	// The first read starts the snapshot; every backup step copies pages from it, so
-	// concurrent commits neither appear in the copy nor restart it.
-	var n int
-	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema`).Scan(&n); err != nil {
-		return err
-	}
-	if testHookSnapshot != nil {
-		testHookSnapshot()
-	}
-	uri := "file:" + (&url.URL{Path: path}).EscapedPath() + "?mode=rw"
-	err = conn.Raw(func(dc any) error {
-		src, ok := dc.(interface {
-			NewBackup(string) (*sqlite.Backup, error)
-		})
-		if !ok {
-			return fmt.Errorf("the SQLite driver does not support online backup")
-		}
-		bk, err := src.NewBackup(uri)
-		if err != nil {
-			return err
-		}
-		for more := true; more; {
-			if err = ctx.Err(); err != nil {
-				break
-			}
-			if more, err = bk.Step(stepPages); err != nil {
-				break
-			}
-			if testHookStep != nil {
-				testHookStep()
-			}
-		}
-		return errors.Join(err, bk.Finish())
-	})
-	if err != nil {
-		return err
-	}
-	return checkDatabase(ctx, filepath.Dir(path))
+	return checkDatabase(ctx, filepath.Dir(path), store.SchemaVersion())
 }
 
 // checkDatabase switches the copy in dir to rollback journal mode, so it needs no WAL or
-// shared-memory file, and checks its schema version and objects, integrity and foreign keys.
+// shared-memory file, and checks that it has exactly the schema of version, integrity and foreign keys.
 // Create and Restore share it, so Create never publishes a database that Restore rejects.
-func checkDatabase(ctx context.Context, dir string) error {
+func checkDatabase(ctx context.Context, dir string, version int) error {
 	path := filepath.Join(dir, "cellar.db")
 	rw, err := sql.Open("sqlite", "file:"+(&url.URL{Path: path}).EscapedPath()+"?mode=rw")
 	if err != nil {
@@ -199,12 +155,12 @@ func checkDatabase(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	ro, err := store.OpenExisting(ctx, dir)
+	ro, err := store.OpenVersion(ctx, dir, version)
 	if err != nil {
 		return err
 	}
 	defer ro.Close()
-	if err := sameSchema(ctx, ro, dir); err != nil {
+	if err := sameSchema(ctx, ro, dir, version); err != nil {
 		return err
 	}
 	var result string

@@ -30,6 +30,9 @@ var ErrInvalid = errors.New("invalid backup")
 // A variable only so tests can lower it.
 var maxManifest int64 = 64 << 20
 
+// minSchema is the first schema version with artifacts, which every backup lists.
+const minSchema = 4
+
 // testHookRestore runs after each named restore step.
 var testHookRestore func(step string)
 
@@ -43,7 +46,8 @@ func invalid(format string, args ...any) error {
 // canonical manifest, the exact tree without links or special files, the schema version and
 // rollback journal of the database, its integrity and foreign keys, that the blob set equals
 // the digests and sizes of every artifact revision in the copied database, and the size and
-// SHA-256 of every file as it copies it. It never migrates the database.
+// SHA-256 of every file as it copies it. A backup made by an earlier version keeps its schema:
+// Cellar migrates it when it first opens it.
 //
 // It builds owner-only files (blobs read-only) in a private staging directory inside dataDir,
 // syncs them, then publishes blobs and, last, cellar.db, each with a rename that never
@@ -268,8 +272,11 @@ func readManifest(ctx context.Context, root int) (Manifest, error) {
 	if m.Format != Format || m.Version != Version {
 		return m, invalid("unsupported format %q version %d", m.Format, m.Version)
 	}
-	if m.SchemaVersion != store.SchemaVersion() {
-		return m, invalid("schema version %d differs from this build (%d); restore with the build that made the backup", m.SchemaVersion, store.SchemaVersion())
+	if m.SchemaVersion > store.SchemaVersion() {
+		return m, invalid("schema version %d is newer than this build supports (%d); restore with the version that made the backup or a later one", m.SchemaVersion, store.SchemaVersion())
+	}
+	if m.SchemaVersion < minSchema {
+		return m, invalid("unsupported schema version %d", m.SchemaVersion)
 	}
 	if _, err := time.Parse(time.RFC3339Nano, m.CreatedAt); err != nil {
 		return m, invalid("created_at: %v", err)
@@ -368,8 +375,8 @@ func copyVerified(ctx context.Context, root int, want bundle.File, dst string, p
 	return errors.Join(err, out.Close())
 }
 
-// checkRestoredDatabase requires the copy in dir to use a rollback journal, have this build's
-// schema, pass the integrity and foreign key checks, and reference exactly the manifest's blobs.
+// checkRestoredDatabase requires the copy in dir to use a rollback journal, have exactly the
+// schema of the manifest's version, pass the integrity and foreign key checks, and reference exactly the manifest's blobs.
 func checkRestoredDatabase(ctx context.Context, dir string, m Manifest) error {
 	// Bytes 18 and 19 of the header are 1 for a rollback journal and 2 for WAL.
 	f, err := os.Open(filepath.Join(dir, "cellar.db"))
@@ -385,13 +392,13 @@ func checkRestoredDatabase(ctx context.Context, dir string, m Manifest) error {
 	if hdr[18] != 1 || hdr[19] != 1 {
 		return invalid("cellar.db does not use a rollback journal")
 	}
-	if err := checkDatabase(ctx, dir); err != nil {
+	if err := checkDatabase(ctx, dir, m.SchemaVersion); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		return invalid("cellar.db: %v", err)
 	}
-	ro, err := store.OpenExisting(ctx, dir)
+	ro, err := store.OpenVersion(ctx, dir, m.SchemaVersion)
 	if err != nil {
 		return err
 	}
@@ -424,17 +431,20 @@ func checkRestoredDatabase(ctx context.Context, dir string, m Manifest) error {
 	return nil
 }
 
-// sameSchema compares the copy's schema objects with those of a fresh database that this
-// build creates in a scratch directory next to it, so a matching user_version cannot hide
+// sameSchema compares the copy's schema objects with those of a fresh database of that
+// version created in a scratch directory next to it, so a matching user_version cannot hide
 // missing or altered tables, indexes or triggers. It ignores only the statistics tables that
 // SQLite's ANALYZE creates (names starting with sqlite_ are reserved to SQLite).
-func sameSchema(ctx context.Context, ro *sql.DB, dir string) error {
+func sameSchema(ctx context.Context, ro *sql.DB, dir string, version int) error {
 	scratch, err := os.MkdirTemp(dir, "schema-*")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(scratch)
-	ref, err := store.Open(ctx, scratch)
+	if err := store.CreateVersion(ctx, scratch, version); err != nil {
+		return err
+	}
+	ref, err := store.OpenVersion(ctx, scratch, version)
 	if err != nil {
 		return err
 	}
@@ -444,14 +454,14 @@ func sameSchema(ctx context.Context, ro *sql.DB, dir string) error {
 			WHERE NOT (type = 'table' AND name IN ('sqlite_stat1', 'sqlite_stat2', 'sqlite_stat3', 'sqlite_stat4'))
 			ORDER BY type, name)`
 	var want, got string
-	if err := ref.Read.QueryRowContext(ctx, q).Scan(&want); err != nil {
+	if err := ref.QueryRowContext(ctx, q).Scan(&want); err != nil {
 		return err
 	}
 	if err := ro.QueryRowContext(ctx, q).Scan(&got); err != nil {
 		return err
 	}
 	if got != want {
-		return fmt.Errorf("schema differs from this build's schema version %d", store.SchemaVersion())
+		return fmt.Errorf("schema differs from schema version %d", version)
 	}
 	return nil
 }

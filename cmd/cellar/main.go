@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -428,6 +429,9 @@ func serve(ctx context.Context, addr, dir string, maxBytes int64, signInCfg *web
 		return err
 	}
 	defer db.Close()
+	if db.UpgradedFrom > 0 {
+		log.Info("database upgraded", "from", db.UpgradedFrom, "to", store.SchemaVersion(), "copy", filepath.Join(dir, store.UpgradeCopy))
+	}
 	bs, err := blobs.Open(dir)
 	if err != nil {
 		return err
@@ -474,7 +478,10 @@ func serve(ctx context.Context, addr, dir string, maxBytes int64, signInCfg *web
 	// Every listener is bound: collect blobs now and then periodically, stopping before the database closes.
 	gcCtx, gcStop := context.WithCancel(ctx)
 	gcDone := make(chan struct{})
-	go func() { defer close(gcDone); collectBlobs(gcCtx, janitor{arts, svc, log}, log, blobInterval, time.Now) }()
+	go func() {
+		defer close(gcDone)
+		collectBlobs(gcCtx, janitor{arts, svc, log, dir}, log, blobInterval, time.Now)
+	}()
 	defer func() { gcStop(); <-gcDone }()
 	// Restore stored opt-ins only once serving is certain; a failure leaves local search unaffected.
 	if err := sem.Start(ctx); err != nil {
@@ -547,11 +554,13 @@ func serve(ctx context.Context, addr, dir string, maxBytes int64, signInCfg *web
 // blobInterval is how often serve looks for unreferenced artifact bytes after startup.
 const blobInterval = time.Hour
 
-// janitor deletes for good what has been in the trash long enough before each blob collection.
+// janitor deletes for good what has been in the trash long enough before each blob collection,
+// and the copy of the database from before an upgrade once it is as old.
 type janitor struct {
 	*core.Artifacts
 	svc *core.Service
 	log *slog.Logger
+	dir string
 }
 
 func (j janitor) CollectBlobs(ctx context.Context, now time.Time) (blobs.Stats, error) {
@@ -561,6 +570,9 @@ func (j janitor) CollectBlobs(ctx context.Context, now time.Time) (blobs.Stats, 
 	}
 	if n > 0 {
 		j.log.Info("trash expired", "deleted", n)
+	}
+	if err := store.RemoveUpgradeCopy(j.dir, now.AddDate(0, 0, -core.TrashDays)); err != nil {
+		j.log.Warn("copy from before the upgrade not deleted", "err", err)
 	}
 	return j.Artifacts.CollectBlobs(ctx, now)
 }
