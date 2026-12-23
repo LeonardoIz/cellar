@@ -156,6 +156,138 @@ export function connect(els: El[], from: string, to: string): { elements: El[]; 
   return { elements: [...els, a], id: a.id };
 }
 
+// ---------- Copies ----------
+
+// What a copy of ids carries: the elements, the members of any group among them and the connectors between them.
+export function pick(els: El[], ids: Iterable<string>): El[] {
+  const set = new Set(ids);
+  for (const e of els) if (e.parent && set.has(e.parent)) set.add(e.id);
+  return els.filter((e) => (e.kind === "arrow" ? set.has(e.from!) && set.has(e.to!) : set.has(e.id)));
+}
+
+// Adds copies of clip under new IDs, shifted by (dx, dy). A copied member stays in its group when that group is not
+// copied but exists here. ids: the copies to select, without connectors or the members of a copied group.
+export function insert(els: El[], clip: El[], dx: number, dy: number): { elements: El[]; ids: string[] } {
+  const ids = new Map(clip.map((e) => [e.id, newId(e.kind)]));
+  const here = new Set(els.filter((e) => e.kind === "group").map((e) => e.id));
+  const copies = clip.map((e): El => {
+    const id = ids.get(e.id)!;
+    if (e.kind === "arrow") return { ...e, id, from: ids.get(e.from!), to: ids.get(e.to!) };
+    const b = box(e);
+    const parent = e.parent && (ids.get(e.parent) ?? (here.has(e.parent) ? e.parent : undefined));
+    return { ...e, id, x: coord(b.x + dx), y: coord(b.y + dy), width: b.w, height: b.h, parent };
+  });
+  const made = new Set(ids.values());
+  return { elements: tidy([...els, ...copies]), ids: copies.filter((e) => e.kind !== "arrow" && !(e.parent && made.has(e.parent))).map((e) => e.id) };
+}
+
+// Clipboard elements are untrusted: only known fields of the right type and range get through. Null when nothing does.
+export function parseElements(raw: unknown): El[] | null {
+  if (!Array.isArray(raw) || raw.length > LIMITS.elements) return null;
+  const seen = new Set<string>();
+  const out: El[] = [];
+  for (const r of raw as Record<string, unknown>[]) {
+    if (!r || typeof r !== "object" || typeof r.id !== "string" || !/^[\w-]{1,64}$/.test(r.id) || seen.has(r.id)) continue;
+    if (typeof r.kind !== "string" || !Object.hasOwn(NAME, r.kind)) continue;
+    const e: Record<string, unknown> = {};
+    for (const f of FIELDS) {
+      const number = f === "x" || f === "y" || f === "width" || f === "height" || f === "revision";
+      if (number ? Number.isFinite(r[f]) : typeof r[f] === "string") e[f] = r[f];
+    }
+    const el = e as El;
+    if (el.kind === "image" && !el.artifact_id) continue;
+    if (el.kind === "card" && !el.object_id) continue;
+    if (el.kind === "shape" && !SHAPES.includes(el.shape!)) el.shape = "rectangle";
+    if (el.color && !COLORS.includes(el.color)) delete el.color;
+    if (el.text) el.text = el.text.slice(0, LIMITS.text);
+    if (el.kind !== "arrow") {
+      const b = box(el);
+      Object.assign(el, { x: coord(b.x), y: coord(b.y), width: size(b.w), height: size(b.h) });
+    }
+    seen.add(el.id);
+    out.push(el);
+  }
+  return out.length ? tidy(out) : null;
+}
+
+// ---------- Arranging ----------
+
+const meets = (a: Box, b: Box) => a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h;
+
+// The elements an area selects: those it touches, but a group only when it is wholly inside, so that dragging within
+// a group picks its members. Connectors follow their ends and are never picked.
+export const inArea = (els: El[], area: Box) =>
+  els
+    .filter((e) => {
+      if (e.kind === "arrow") return false;
+      const b = box(e);
+      return e.kind === "group" ? b.x >= area.x && b.y >= area.y && b.x + b.w <= area.x + area.w && b.y + b.h <= area.y + area.h : meets(b, area);
+    })
+    .map((e) => e.id);
+
+// The parts of a selection that move on their own: no connectors, and no members of a group that is also selected.
+export const units = (els: El[], ids: Iterable<string>) => {
+  const set = new Set(ids);
+  return els.filter((e) => set.has(e.id) && e.kind !== "arrow" && !(e.parent && set.has(e.parent)));
+};
+
+export type Align = "left" | "center" | "right" | "top" | "middle" | "bottom";
+
+// Lines the selection up on its own bounds. A group moves with its members.
+export function align(els: El[], ids: Iterable<string>, how: Align): El[] {
+  const us = units(els, ids);
+  const all = bounds(us);
+  if (!all || us.length < 2) return els;
+  return us.reduce((out, e) => {
+    const b = box(e);
+    const dx = how === "left" ? all.x - b.x : how === "center" ? all.x + all.w / 2 - (b.x + b.w / 2) : how === "right" ? all.x + all.w - (b.x + b.w) : 0;
+    const dy = how === "top" ? all.y - b.y : how === "middle" ? all.y + all.h / 2 - (b.y + b.h / 2) : how === "bottom" ? all.y + all.h - (b.y + b.h) : 0;
+    return translate(out, new Set([e.id]), dx, dy);
+  }, els);
+}
+
+// Leaves the same gap between neighbours along an axis; the first and the last stay where they are.
+export function distribute(els: El[], ids: Iterable<string>, axis: "x" | "y"): El[] {
+  const side = axis === "x" ? "w" : "h";
+  const us = units(els, ids).sort((a, b) => box(a)[axis] + box(a)[side] / 2 - (box(b)[axis] + box(b)[side] / 2));
+  if (us.length < 3) return els;
+  const first = box(us[0]);
+  const last = box(us.at(-1)!);
+  const inner = us.slice(1, -1);
+  const gap = (last[axis] - (first[axis] + first[side]) - inner.reduce((n, e) => n + box(e)[side], 0)) / (us.length - 1);
+  let at = first[axis] + first[side] + gap;
+  return inner.reduce((out, e) => {
+    const d = at - box(e)[axis];
+    at += box(e)[side] + gap;
+    return translate(out, new Set([e.id]), axis === "x" ? d : 0, axis === "y" ? d : 0);
+  }, els);
+}
+
+export type Guide = { x1: number; y1: number; x2: number; y2: number };
+
+// The nudge that lines an edge or the centre of b up with one of others, at most tol away on each axis, and the lines
+// to draw for it.
+export function snap(b: Box, others: Box[], tol: number): { dx: number; dy: number; guides: Guide[] } {
+  const lines = (o: Box, axis: "x" | "y") => (axis === "x" ? [o.x, o.x + o.w / 2, o.x + o.w] : [o.y, o.y + o.h / 2, o.y + o.h]);
+  const nearest = (axis: "x" | "y") => {
+    let best: { d: number; at: number; o: Box } | null = null;
+    for (const o of others)
+      for (const at of lines(o, axis))
+        for (const mine of lines(b, axis)) {
+          const d = at - mine;
+          if (Math.abs(d) <= tol && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, at, o };
+        }
+    return best;
+  };
+  const x = nearest("x");
+  const y = nearest("y");
+  const m = { ...b, x: b.x + (x?.d ?? 0), y: b.y + (y?.d ?? 0) };
+  const guides: Guide[] = [];
+  if (x) guides.push({ x1: x.at, x2: x.at, y1: Math.min(m.y, x.o.y), y2: Math.max(m.y + m.h, x.o.y + x.o.h) });
+  if (y) guides.push({ y1: y.at, y2: y.at, x1: Math.min(m.x, y.o.x), x2: Math.max(m.x + m.w, y.o.x + y.o.w) });
+  return { dx: x?.d ?? 0, dy: y?.d ?? 0, guides };
+}
+
 // Distinct card citations, as the server counts them against its limit.
 export const citations = (els: El[]) => new Set(els.filter((e) => e.kind === "card").map((e) => `${e.object_id}\n${e.revision ?? 0}\n${e.section ?? ""}`)).size;
 

@@ -78,3 +78,44 @@ test("make centres a new element and gives each kind sensible defaults; slug nam
   expect(M.slug("Pier 4: layout!")).toBe("pier-4-layout");
   expect(M.slug("¡¿")).toBe("canvas");
 });
+
+test("a copied group brings its members and inner connectors; a copied member stays in its group", () => {
+  const els: El[] = [{ id: "g", kind: "group", x: 0, y: 0, width: 300, height: 300 }, sticky("a", 10, { parent: "g" }), sticky("b", 150, { parent: "g" }), sticky("c", 500), { id: "in", kind: "arrow", from: "a", to: "b" }, { id: "out", kind: "arrow", from: "a", to: "c" }];
+  const clip = M.pick(els, ["g"]);
+  expect(clip.map((e) => e.id)).toEqual(["g", "a", "b", "in"]);
+  const r = M.insert(els, clip, 5, 5);
+  const [g, a, b, arrow] = r.elements.slice(els.length);
+  expect(r.ids).toEqual([g.id]);
+  expect([a.parent, b.parent, arrow.from, arrow.to]).toEqual([g.id, g.id, a.id, b.id]);
+  expect([a.x, a.y]).toEqual([15, 5]);
+  expect(M.insert(els, M.pick(els, ["a"]), 0, 0).elements.at(-1)!.parent).toBe("g");
+  expect(M.insert([], M.pick(els, ["a"]), 0, 0).elements[0].parent).toBeUndefined();
+});
+
+test("parseElements keeps only known, well-typed fields", () => {
+  const got = M.parseElements([{ id: "a", kind: "shape", x: "1", y: 2, width: 1e9, height: -5, shape: "star", color: "constructor", text: "t", onload: "x" }, { id: "a", kind: "text" }, { id: "b", kind: "toString" }, { id: "c", kind: "card" }, { id: "d", kind: "arrow", from: "a", to: "nowhere" }])!;
+  expect(got).toEqual([{ id: "a", kind: "shape", x: 0, y: 2, width: M.LIMITS.size, height: M.MIN_SIZE, shape: "rectangle", text: "t" }]);
+  expect(M.parseElements({})).toBeNull();
+  expect(M.parseElements([])).toBeNull();
+});
+
+test("an area picks what it touches, but a group only when it is inside", () => {
+  const els: El[] = [{ id: "g", kind: "group", x: 0, y: 0, width: 300, height: 300 }, sticky("a", 10, { parent: "g" }), sticky("b", 150, { parent: "g" }), { id: "ar", kind: "arrow", from: "a", to: "b" }];
+  expect(M.inArea(els, { x: 5, y: 5, w: 50, h: 5 })).toEqual(["a"]);
+  expect(M.inArea(els, { x: -1, y: -1, w: 302, h: 302 })).toEqual(["g", "a", "b"]);
+});
+
+test("align and distribute move a group with its members, once", () => {
+  const els: El[] = [{ id: "g", kind: "group", x: 100, y: 50, width: 300, height: 300 }, sticky("a", 110, { parent: "g", y: 60 }), sticky("b", 0), sticky("c", 900)];
+  expect(M.align(els, ["g", "a", "b"], "left").map((e) => e.x)).toEqual([0, 10, 0, 900]);
+  expect(M.align(els, ["g", "b"], "bottom").map((e) => e.y)).toEqual([50, 60, 270, 0]);
+  expect(M.align(els, ["g", "a"], "left")).toBe(els); // one thing has nothing to align with
+  expect(M.distribute(els, ["b", "g", "c"], "x").map((e) => e.x)).toEqual([350, 360, 0, 900]);
+  expect(M.distribute(els, ["b", "c"], "x")).toBe(els);
+});
+
+test("snap takes the closest line on each axis within reach", () => {
+  const o = { x: 200, y: 0, w: 100, h: 100 };
+  expect(M.snap({ x: 197, y: 300, w: 40, h: 40 }, [o], 5)).toEqual({ dx: 3, dy: 0, guides: [{ x1: 200, x2: 200, y1: 0, y2: 340 }] });
+  expect(M.snap({ x: 20, y: 300, w: 40, h: 40 }, [o], 5)).toEqual({ dx: 0, dy: 0, guides: [] });
+});
