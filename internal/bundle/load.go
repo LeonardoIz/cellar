@@ -532,7 +532,11 @@ func (l *loader) contents(objects map[string]*Object) error {
 			if raw, ok := r.Fields[core.FieldCanvas]; ok {
 				c, _ := core.ParseCanvas(raw) // valid: ValidateDraft parsed it
 				for _, e := range c.Elements {
-					if n := artifacts[e.ArtifactID]; e.Kind == core.KindImage && (e.Revision < 1 || e.Revision > n) {
+					if e.Kind != core.KindImage {
+						continue
+					}
+					// Artifacts in the trash or deleted for good are not exported: their images stay, unavailable.
+					if n, ok := artifacts[e.ArtifactID]; e.Revision < 1 || ok && e.Revision > n {
 						return bad("object %s revision %d: canvas image %q names an artifact revision that is not in the bundle", o.ID, r.Revision, e.ID)
 					}
 				}

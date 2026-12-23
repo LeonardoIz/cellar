@@ -2,6 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the API or the MCP operations.
 
+## 0.2.1 - 2026-12-23
+
+- A canvas with an image whose artifact was deleted can be edited again. Before, every change failed until the image was removed.
+- A project with such a canvas can be imported from its bundle. Before, the export worked but `verify-bundle` and `import` refused the result. Bundles already exported work too.
+
 ## 0.2.0 - 2026-12-23
 
 - Canvas: write directly on an element, copy, cut, paste and duplicate, select an area, align and distribute, and snap to neighbours while dragging.

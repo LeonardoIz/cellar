@@ -134,7 +134,8 @@ func ParseCanvas(raw string) (Canvas, error) {
 }
 
 // RemapCanvas rewrites the object and artifact IDs of a stored canvas through the given
-// maps, for bundle import. An ID missing from its map is an error.
+// maps, for bundle import. An object missing from its map is an error. An artifact missing
+// from its map was deleted at the source: the image keeps the ID it had there.
 func RemapCanvas(raw string, objects, artifacts map[string]string) (string, error) {
 	var c Canvas
 	if err := json.Unmarshal([]byte(raw), &c); err != nil {
@@ -149,6 +150,9 @@ func RemapCanvas(raw string, objects, artifacts map[string]string) (string, erro
 			continue
 		}
 		local, ok := m[*id]
+		if !ok && e.Kind == KindImage {
+			continue
+		}
 		if !ok {
 			return "", fmt.Errorf("canvas element %q: %s is not in the bundle", e.ID, *id)
 		}
@@ -407,7 +411,9 @@ func validCanvasDraft(d Draft) error {
 
 // resolveDraft checks d's references in tx and returns them pinned. For a canvas it
 // also checks every image's artifact, and pins cards and images in the canvas itself.
-func resolveDraft(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, d *Draft) ([]RefInput, error) {
+// objectID is the object being revised, empty for a new one: an image it already has, in any
+// revision, stays valid after its artifact is deleted, so that the canvas can still be edited.
+func resolveDraft(ctx context.Context, tx *sql.Tx, actor Principal, projectID, objectID string, d *Draft) ([]RefInput, error) {
 	raw, ok := d.Fields[FieldCanvas]
 	if !ok {
 		return resolveRefs(ctx, tx, actor, projectID, d.Type, d.References)
@@ -435,18 +441,23 @@ func resolveDraft(ctx context.Context, tx *sql.Tx, actor Principal, projectID st
 			if !ok {
 				err := tx.QueryRowContext(ctx, `SELECT current_revision FROM artifacts WHERE id = ? AND project_id = ? AND trashed_at IS NULL`,
 					e.ArtifactID, projectID).Scan(&current)
-				if errors.Is(err, sql.ErrNoRows) {
-					return nil, fmt.Errorf("%w: canvas element %q: artifact not found in this project", ErrInvalid, e.ID)
-				}
-				if err != nil {
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
 					return nil, err
 				}
-				artifacts[e.ArtifactID] = current
+				artifacts[e.ArtifactID] = current // 0 if there is none
 			}
 			if e.Revision == 0 {
 				e.Revision = current
 			}
-			if e.Revision > current {
+			if e.Revision >= 1 && e.Revision <= current {
+				continue
+			}
+			if kept, err := hasImage(ctx, tx, objectID, e.ArtifactID, e.Revision); err != nil {
+				return nil, err
+			} else if !kept {
+				if current == 0 {
+					return nil, fmt.Errorf("%w: canvas element %q: artifact not found in this project", ErrInvalid, e.ID)
+				}
 				return nil, fmt.Errorf("%w: canvas element %q: artifact revision %d does not exist", ErrInvalid, e.ID, e.Revision)
 			}
 		}
@@ -455,6 +466,15 @@ func resolveDraft(ctx context.Context, tx *sql.Tx, actor Principal, projectID st
 		return nil, err
 	}
 	return d.References, nil
+}
+
+// hasImage reports whether a revision of canvas objectID shows that artifact revision.
+func hasImage(ctx context.Context, tx *sql.Tx, objectID, artifactID string, revision int) (bool, error) {
+	var ok bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM revisions r, json_each(json_extract(r.fields, '$.canvas'), '$.elements') e
+		WHERE r.object_id = ? AND json_extract(e.value, '$.artifact_id') = ? AND json_extract(e.value, '$.revision') = ?)`,
+		objectID, artifactID, revision).Scan(&ok)
+	return ok, err
 }
 
 // textFields returns fields without the canvas, for indexing and context.
@@ -565,7 +585,7 @@ func (s *Service) ApplyCanvas(ctx context.Context, actor Principal, projectRef, 
 		if err := validDraft(d); err != nil {
 			return "", 0, err
 		}
-		refs, err := resolveDraft(ctx, tx, actor, p.ID, &d)
+		refs, err := resolveDraft(ctx, tx, actor, p.ID, objectID, &d)
 		if err != nil {
 			return "", 0, err
 		}

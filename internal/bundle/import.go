@@ -204,7 +204,11 @@ func (im *importer) run(slug string) error {
 		}
 	}
 
-	// Artifacts come first, so canvases can name their local IDs.
+	// Artifacts come first, so canvases can name their local IDs. One deleted at the source
+	// after an earlier import is not in the bundle, but its copy here stays.
+	if err := im.importedArtifacts(); err != nil {
+		return err
+	}
 	for i := range im.b.Artifacts {
 		if err := im.artifact(&im.b.Artifacts[i]); err != nil {
 			return err
@@ -461,6 +465,23 @@ func (im *importer) recordRevision(kind, sourceID string, rev int, fp []byte) er
 	_, err := im.tx.ExecContext(im.ctx, `INSERT INTO import_revisions (project_id, kind, source_id, revision, fingerprint) VALUES (?, ?, ?, ?, ?)`,
 		im.projectID, kind, sourceID, rev, fp)
 	return err
+}
+
+// importedArtifacts maps the artifacts that earlier imports brought into the project.
+func (im *importer) importedArtifacts() error {
+	rows, err := im.tx.QueryContext(im.ctx, `SELECT source_id, local_id FROM import_ids WHERE project_id = ? AND kind = 'artifact'`, im.projectID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var source, local string
+		if err := rows.Scan(&source, &local); err != nil {
+			return err
+		}
+		im.artifacts[source] = local
+	}
+	return rows.Err()
 }
 
 func (im *importer) artifact(a *Artifact) error {
