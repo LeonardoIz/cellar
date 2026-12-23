@@ -97,6 +97,7 @@ func Handler(svc *core.Service, arts *core.Artifacts, grants *delivery.Delivery,
 	mux.HandleFunc("POST /api/v1/log/{id}/revert", a.auth(a.revertChange))
 	mux.HandleFunc("GET /api/v1/projects/{project}/history/artifacts", a.auth(a.artifactHistory))
 	mux.HandleFunc("GET /api/v1/projects/{project}/search", a.auth(a.search))
+	mux.HandleFunc("GET /api/v1/search", a.auth(a.searchAll))
 	mux.HandleFunc("GET /api/v1/projects/{project}/context", a.auth(a.context))
 	mux.HandleFunc("GET /api/v1/semantic", a.auth(a.semanticStatus))
 	mux.HandleFunc("PUT /api/v1/semantic", a.auth(a.activateSemantic))
@@ -701,6 +702,15 @@ func (a *api) search(w http.ResponseWriter, r *http.Request, p core.Principal) {
 		return
 	}
 	res, err := a.svc.HybridSearch(r.Context(), p, r.PathValue("project"), r.URL.Query().Get("q"), limit, a.sem)
+	a.respond(w, r, http.StatusOK, res, err)
+}
+
+func (a *api) searchAll(w http.ResponseWriter, r *http.Request, p core.Principal) {
+	limit, ok := intParam(w, r, "limit")
+	if !ok {
+		return
+	}
+	res, err := a.svc.SearchAll(r.Context(), p, r.URL.Query().Get("q"), limit)
 	a.respond(w, r, http.StatusOK, res, err)
 }
 

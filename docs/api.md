@@ -30,7 +30,7 @@ Every change adds an immutable revision, numbered from 1. Undoing and deleting a
 
 ## Search
 
-Every word of a query must match, ignoring case and most accents, in the title or the body of current entries. Punctuation has no special meaning. `search_modes` in the answer says whether [semantic search](semantic-search.md) took part; its matches may not contain the words.
+Every word of a query must match, ignoring case and most accents, in the title or the body of current entries. `GET /api/v1/search` does the same across every project and Global at once. Punctuation has no special meaning. `search_modes` in the answer says whether [semantic search](semantic-search.md) took part; its matches may not contain the words.
 
 ## Errors
 

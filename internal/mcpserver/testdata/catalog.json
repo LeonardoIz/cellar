@@ -1063,7 +1063,7 @@
     "openWorldHint": true,
     "readOnlyHint": true
    },
-   "description": "Search current project objects, best first. If enabled by the owner, an embedding provider receives the query. Returns {results, search_modes} with fts5 and any semantic contribution. partial means nothing has every word, only some.",
+   "description": "Search one project, or all and Global (global: true, open with global.read). partial: only some words match. An embedding provider may receive a project query.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -1072,8 +1072,11 @@
       "type": "integer"
      },
      "project": {
-      "description": "project slug or ID",
-      "type": "string"
+      "description": "project slug or ID; absent searches every project and Global",
+      "type": [
+       "null",
+       "string"
+      ]
      },
      "query": {
       "description": "plain words; every word must match",
@@ -1081,7 +1084,6 @@
      }
     },
     "required": [
-     "project",
      "query"
     ],
     "type": "object"

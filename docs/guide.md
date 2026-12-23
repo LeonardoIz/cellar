@@ -5,7 +5,7 @@
 - **Home** lists your spaces, which are **Global** and every project, with the latest open handoffs to resume and what changed last. The map draws your items and the references between them. Turn it off in **Settings**, **Account**.
 - **Global** holds instructions, decisions, findings and skills for any task, outside every project.
 - **Artifacts** lists the files of every project.
-- **Search and commands** opens with **Ctrl** or **Cmd** + **K**, or `/`. It finds entries, moves between pages and creates new ones.
+- **Search and commands** opens with **Ctrl** or **Cmd** + **K**, or `/`. It finds entries, moves between pages and creates new ones. As you type it also looks inside the text of every project and Global. On a project's results, **Search in every project** widens the same search.
 
 A project has four sections:
 

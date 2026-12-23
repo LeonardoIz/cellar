@@ -245,6 +245,23 @@ async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
     c.access = (body as { access: string }).access;
     return new Response(null, { status: 204 });
   }
+  if (path === "/search") {
+    // Like the server: every project's current entries, then Global, by every word.
+    const words = (url.searchParams.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    const has = (text: string) => words.every((w) => text.toLowerCase().includes(w));
+    const found = Object.entries(byProject).flatMap(([pid, store]) => {
+      const x = projects.find((q) => q.id === pid)!;
+      return Object.values(store)
+        .map((o) => ({ o, r: o.revs.at(-1)! }))
+        .filter(({ r }) => !r.removed && has(`${r.title} ${r.body}`))
+        .map(({ o, r }) => ({ object_id: o.id, type: o.type, title: r.title, revision: r.revision, snippet: r.body, author: r.author, created_at: r.created_at, project_id: pid, project: x.name, project_slug: x.slug }));
+    });
+    const inGlobal = globals
+      .map((g) => ({ g, r: g.revs.at(-1)! }))
+      .filter(({ r }) => !r.removed && has(`${r.title} ${r.body}`))
+      .map(({ g, r }) => ({ object_id: g.id, type: g.kind, title: r.title, revision: g.revs.length, snippet: r.body, author: r.author, created_at: r.created_at, global: true }));
+    return json(200, { results: [...found, ...inGlobal], search_modes: ["fts5"], ...(searchPartial && { partial: true }) });
+  }
   if (path === "/projects" && method === "POST") {
     const { slug, name } = body as { slug: string; name: string };
     if (projects.some((x) => x.slug === slug)) return json(409, { error: { code: "conflict", message: `conflict: slug "${slug}" is already used` } });
@@ -1703,11 +1720,73 @@ test("typing in the header's search also looks inside the open project's text, a
   await screen.findByRole("heading", { level: 1, name: "Harbor survey" });
   await user.keyboard("/");
   await user.type(paletteField(), "budget");
-  await waitFor(() => expect(calls.filter((c) => c.path === "/projects/p1/search").at(-1)?.query).toBe("?q=budget&limit=8"));
+  await waitFor(() => expect(calls.filter((c) => c.path === "/search").at(-1)?.query).toBe("?q=budget&limit=50"));
   // A hit already listed by its title is not repeated.
   expect(within(palette()).getAllByRole("option", { name: /Budget worries/ })).toHaveLength(1);
   await user.click(within(palette()).getByRole("option", { name: /Budget worries/ }));
   expect(await within(detailPane()).findByRole("heading", { level: 1, name: "Budget worries" })).toBeTruthy();
+});
+
+test("typing in the header's search also finds text in other projects and in Global, the open project first", async () => {
+  seedGlobal();
+  const user = await signIn();
+  await screen.findByRole("heading", { level: 1, name: "Harbor survey" });
+  byProject.p2.pier.revs[0].body = "Scour depth 30 cm at pier 4, on this machine.";
+  byProject.p1.report.revs.at(-1)!.body = "Readings kept on this machine.";
+  await user.keyboard("/");
+  await user.type(paletteField(), "machine");
+  await within(palette()).findByRole("option", { name: /Search locally first/ });
+  const hints = within(palette()).getAllByRole("option").map((o) => o.textContent);
+  expect(hints[0]).toMatch(/^Tide gauge review.*Note$/);
+  expect(hints[1]).toContain("Pier repairs, Finding");
+  expect(hints[2]).toContain("Global, Decision");
+
+  await user.click(within(palette()).getByRole("option", { name: /Pier 4 pilings/ }));
+  expect(await within(detailPane()).findByRole("heading", { level: 1, name: "Pier 4 pilings show scour" })).toBeTruthy();
+  expect(location.pathname).toBe("/p/pier-repairs/memory/pier/r1");
+
+  // Outside a project too, where nothing is the open one.
+  await user.click(screen.getByRole("link", { name: "Cellar" }));
+  await user.keyboard("/");
+  await user.type(paletteField(), "machine");
+  await user.click(await within(palette()).findByRole("option", { name: /Search locally first.*Global, Decision/ }));
+  await waitFor(() => expect(location.pathname).toBe(`/global/${GLOBAL_ID}`));
+});
+
+test("a project's search widens to every project and Global, and Back returns to the results", async () => {
+  seedGlobal();
+  const user = await signIn();
+  await screen.findByRole("heading", { level: 1, name: "Harbor survey" });
+  byProject.p2.pier.revs[0].body = "Scour depth 30 cm at pier 4, on this machine.";
+  await searchFor(user, "machine");
+  expect(await screen.findByText("No current revisions match “machine”.")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Search in every project" }));
+  expect(await screen.findByText("2 results for “machine”, best first")).toBeTruthy();
+  expect(calls.filter((c) => c.path === "/search").at(-1)?.query).toBe("?q=machine&limit=25");
+  const global = screen.getByRole("link", { name: "Search locally first" });
+  const pier = screen.getByRole("link", { name: "Pier 4 pilings show scour" });
+  expect(global.getAttribute("href")).toBe(`/global/${GLOBAL_ID}`);
+  expect(pier.getAttribute("href")).toBe("/p/pier-repairs/memory/pier/r1");
+  expect(pier.closest("li")!.textContent).toContain("Pier repairs");
+
+  await user.click(global);
+  await waitFor(() => expect(location.pathname).toBe(`/global/${GLOBAL_ID}`));
+  history.back();
+  await waitFor(() => expect(location.pathname).toBe("/p/harbor-survey/documents"));
+  expect(screen.getByText("2 results for “machine”, best first")).toBeTruthy();
+
+  await user.click(screen.getByRole("link", { name: "Pier 4 pilings show scour" }));
+  expect(await within(detailPane()).findByRole("heading", { level: 1, name: "Pier 4 pilings show scour" })).toBeTruthy();
+  history.back();
+  expect(await screen.findByText("2 results for “machine”, best first")).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 1, name: "Harbor survey" })).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: "Search only in this project" }));
+  expect(await screen.findByText("No current revisions match “machine”.")).toBeTruthy();
+  // Chosen from the menu rather than by Back, a project opens without the old search.
+  await switchProject(user, /Pier repairs/);
+  await switchProject(user, /Harbor survey/);
+  expect(screen.queryByRole("heading", { name: /^Results for/ })).toBeNull();
 });
 
 test("switching projects never shows the previous project's data, even from late responses", async () => {
@@ -3584,11 +3663,13 @@ test("tests, then explicitly activates a profile without resending the shown que
   expect(searches()).toHaveLength(before);
 
   await toProject(user);
-  const sent = calls.filter((c) => c.path.endsWith("/search")).length;
+  // A project's search reaches the provider; the search of everything, by words only, does not.
+  const projectSearches = () => calls.filter((c) => /^\/projects\/.+\/search$/.test(c.path)).length;
+  const sent = projectSearches();
   await user.keyboard("/");
   await user.type(paletteField(), "budget");
   await new Promise((done) => setTimeout(done, 250));
-  expect(calls.filter((c) => c.path.endsWith("/search"))).toHaveLength(sent);
+  expect(projectSearches()).toBe(sent);
   await user.click(within(palette()).getByRole("option", { name: "Search the text for “budget”" })); // sent only when the owner asks
   expect(await screen.findByText("2 results for “budget”, best first (hybrid)")).toBeTruthy();
   expect(screen.getByText(/Local and semantic matches via gemini/)).toBeTruthy();

@@ -25,6 +25,21 @@ func TestGlobalMemoryOverMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Without a project, search covers Global, for a client with access to it only.
+	var found core.SearchResult
+	ok(t, a, "search", map[string]any{"query": "zephyr"}, &found)
+	if len(found.Results) != 2 || !found.Results[0].Global || found.Results[0].Type != core.GlobalContext {
+		t.Fatalf("search everywhere: %+v", found)
+	}
+	ok(t, b, "search", map[string]any{"query": "zephyr"}, &found)
+	if len(found.Results) != 0 {
+		t.Fatalf("search without global access: %+v", found)
+	}
+	// A blank project is an unknown one, not every project.
+	for _, project := range []string{"", "  "} {
+		fails(t, a, "search", map[string]any{"project": project, "query": "zephyr"}, "not_found:")
+	}
+
 	var page struct {
 		Entries   []core.GlobalChange
 		NextAfter string `json:"next_after"`

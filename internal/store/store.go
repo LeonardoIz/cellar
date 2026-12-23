@@ -672,7 +672,15 @@ var migrations = []string{
 		PRIMARY KEY (object_id, revision, position),
 		FOREIGN KEY (object_id, revision) REFERENCES revisions(object_id, revision)
 	) STRICT, WITHOUT ROWID;
-	CREATE INDEX artifact_refs_artifact ON artifact_refs(artifact_id);`,
+	CREATE INDEX artifact_refs_artifact ON artifact_refs(artifact_id);
+
+	-- global_fts holds the current, unremoved revision of each global memory entry, so that
+	-- search can cover Global too. A skill's description is indexed with its body.
+	CREATE VIRTUAL TABLE global_fts USING fts5(entry_id UNINDEXED, title, body, tokenize = 'unicode61 remove_diacritics 2');
+	INSERT INTO global_fts (entry_id, title, body)
+		SELECT e.id, r.title, CASE r.description WHEN '' THEN r.body ELSE r.description || char(10) || r.body END
+		FROM global_entries e JOIN global_revisions r ON r.entry_id = e.id AND r.revision = e.current_revision
+		WHERE r.removed = 0;`,
 }
 
 // pageKey is a SQL expression for 12 random letters and digits, about 71 bits from SQLite's

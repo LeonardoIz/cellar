@@ -817,6 +817,27 @@
         }
       }
     },
+    "/api/v1/search": {
+      "get": {
+        "operationId": "searchEverything",
+        "tags": ["retrieval"],
+        "summary": "Search every project and global memory at once",
+        "description": "The project search across every project the caller can read and, if its access includes global memory, the current Global entries, with a skill's description. A caller without that access gets no Global results. Full-text only: the query is never sent to an embedding provider. Words, limits, snippets and `partial` are those of the project search, where `partial` means that nothing in any project or in Global has every word. Projects and Global are ranked apart and alternate by rank. Trashed projects, removed entries and older revisions are not searchable; clients never find notes.",
+        "parameters": [
+          {"name": "q", "in": "query", "required": true, "description": "Plain text, at most 1,000 UTF-8 bytes. Only the first 32 words count. Needs at least one letter or digit.", "schema": {"type": "string", "minLength": 1, "maxLength": 1000}, "example": "G-7 drift"},
+          {"name": "limit", "in": "query", "description": "Maximum results. Default 10.", "schema": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Hits, best first.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SearchResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
     "/api/v1/projects/{project}/context": {
       "parameters": [{"$ref": "#/components/parameters/ProjectRef"}],
       "get": {
@@ -3313,13 +3334,17 @@
         "additionalProperties": false,
         "properties": {
           "object_id": {"$ref": "#/components/schemas/ID"},
-          "type": {"$ref": "#/components/schemas/ObjectType"},
+          "type": {"type": "string", "enum": ["document", "note", "finding", "decision", "handoff", "skill", "context"], "description": "The entry's type, or the kind of a Global entry."},
           "title": {"type": "string"},
           "revision": {"type": "integer", "minimum": 1, "description": "The current revision."},
           "snippet": {"type": "string", "description": "About 240 characters around the first match, or the start of the body. A result found only by semantic search shows the start of its matched passage."},
           "author": {"$ref": "#/components/schemas/Author"},
           "created_at": {"$ref": "#/components/schemas/Time"},
-          "historical": {"type": "boolean", "description": "`true` for a superseded entry. Absent otherwise."}
+          "historical": {"type": "boolean", "description": "`true` for a superseded entry. Absent otherwise."},
+          "project_id": {"$ref": "#/components/schemas/ID", "description": "The hit's project. Only when searching every project; absent for a Global entry."},
+          "project": {"type": "string", "description": "That project's name."},
+          "project_slug": {"type": "string", "description": "That project's slug."},
+          "global": {"type": "boolean", "description": "`true` for a Global entry, whose `object_id` is its entry ID. Absent otherwise."}
         }
       },
       "SearchResult": {

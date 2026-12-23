@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { downloadZip, ApiError, authStatus, client, live, login, logout, o, OIDC_LOGIN, type Api, type Artifact, type AuthStatus, type CellarObject, type LiveEvent, type LiveHandlers, type LiveStatus, type OverviewNode, type Me, type Project } from "./api";
+import { downloadZip, ApiError, authStatus, client, live, login, logout, o, OIDC_LOGIN, type Api, type Artifact, type AuthStatus, type CellarObject, type LiveEvent, type LiveHandlers, type LiveStatus, type OverviewNode, type Me, type Project, type SearchHit } from "./api";
 import { Editor, type EditTarget } from "./Editor";
 import { CanvasEditor, NewCanvas } from "./Canvas";
 import { ArtifactDetail } from "./ArtifactDetail";
@@ -414,6 +414,8 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
     return stop;
   }, [api, me]);
   const [ask, setAsk] = useState<{ query: string; n: number }>(); // a full-text search asked for from the commands
+  const left = useRef<{ projectId: string; query: string }>(undefined); // results left for another project
+  const [returned, setReturned] = useState(""); // their query, when Back or Forward shows that project again
   const paletteBlocked = useRef(false);
   paletteBlocked.current = signingOut || lockedInClients;
 
@@ -598,7 +600,8 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
     restore.current = fromHistory ? (scrolls.current.get(toPath(next, projectsRef.current?.find((x) => x.id === next.projectId)?.slug)) ?? 0) : 0;
     replaceNext.current = fromHistory;
     const shows = (v: View) => (v.page === "global" ? v.entry : v.page === "project" ? v.selection?.objectId || v.artifact : "");
-    animate(() => setView(next), { entry: shows(next) || shows(cur) });
+    const back = fromHistory && left.current?.projectId === next.projectId ? left.current.query : "";
+    animate(() => (next.projectId !== cur.projectId && setReturned(back), setView(next)), { entry: shows(next) || shows(cur) });
     return true;
   }
   showRef.current = show;
@@ -638,6 +641,12 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
       : n.kind === "artifact"
         ? artifactView({ id: n.id, project_id: n.project_id! })
         : { ...view, page: "project", projectId: n.project_id!, section: sectionOf(n.type ?? ""), selection: { objectId: n.id, revision: n.revision }, artifact: "" };
+  const hitView = (h: SearchHit) => nodeView({ kind: h.global ? "global" : "object", id: h.object_id, project_id: h.project_id, type: h.type, title: h.title, revision: h.revision, updated_at: h.created_at });
+  // A result of the search of every project that opens in another one: Back returns to those results.
+  function openHit(h: SearchHit, query: string) {
+    if (!h.global) left.current = { projectId, query };
+    show(hitView(h));
+  }
   const artifactView = (x: Pick<Artifact, "id" | "project_id">): View => ({ ...view, page: "project", projectId: x.project_id, section: "artifacts", selection: null, artifact: x.id, artifactRev: 0 });
   const projectView = (id: string): View => (id === projectId ? { ...view, page: "project" } : { ...view, page: "project", projectId: id, selection: null, artifact: "" });
   const homeLinks: HomeLinks = {
@@ -862,12 +871,12 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
           owner={me.id}
           projectId={page === "project" ? projectId : ""}
           place={page === "project" ? project?.name : undefined}
-          live={semantic.status?.state === "disabled"}
           commands={commands}
           projectName={(id) => projects.data?.find((x) => x.id === id)?.name ?? ""}
           onOpenNode={(n) => show(nodeView(n))}
           onOpenEntry={(c) => select({ objectId: c.object_id, revision: c.revision })}
           onOpenArtifact={(id) => openArtifact(id)}
+          onOpenHit={(h) => show(hitView(h))}
           onSearch={page === "project" && project ? (query) => void (show({ ...view, page: "project", section: section === "artifacts" || section === "activity" ? "documents" : section, selection: null, artifact: "" }) && setAsk((a) => ({ query, n: (a?.n ?? 0) + 1 }))) : undefined}
           onClose={closePalette}
         />
@@ -1012,6 +1021,9 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
                   manual={liveStatus !== "live"}
                   semantic={semantic}
                   ask={ask}
+                  returned={returned}
+                  hitHref={(h) => toPath(hitView(h), h.project_slug)}
+                  onOpenHit={openHit}
                   searchEpoch={searchEpoch}
                   onSearchSettings={() => show({ ...view, page: "settings", tab: "search" })}
                 />

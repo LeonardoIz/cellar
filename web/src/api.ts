@@ -95,7 +95,7 @@ export type CanvasObject = CellarObject & { canvas: CanvasContent };
 export type ArtifactPreview = { artifact: Artifact; kind: "text" | "image" | "audio" | "video" | "pdf"; media_type: string; data: string };
 // POST /artifacts/{id}/grants: a bearer link on the separate artifact origin. Kept in memory only, never stored.
 export type Grant = { url: string; mode: "download" | "preview"; revision: number; expires_at: string };
-export type SearchHit = { object_id: string; type: string; title: string; revision: number; snippet: string; author: Author; created_at: string; historical?: boolean };
+export type SearchHit = { object_id: string; type: string; title: string; revision: number; snippet: string; author: Author; created_at: string; historical?: boolean; project_id?: string; project?: string; project_slug?: string; global?: boolean }; // the last four: only from the search of everything
 export type SearchMode = "fts5" | "semantic";
 export type SemanticCategory = "rate_limited" | "transient" | "permanent" | "invalid_input" | "invalid_response" | "provider_failed" | "indexing_failed";
 export type SemanticProfile = {

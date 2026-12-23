@@ -520,6 +520,9 @@ func TestOpenAPIConformance(t *testing.T) {
 	e.expect(200, "GET", p+"/search?q=G-7&limit=5", client, nil)
 	e.expect(400, "GET", p+"/search?q=%21%21", client, nil)
 	e.expect(400, "GET", p+"/search?q=gauge&limit=51", client, nil)
+	e.expect(200, "GET", "/api/v1/search?q=G-7&limit=5", client, nil)
+	e.expect(400, "GET", "/api/v1/search?q=%21%21", client, nil)
+	e.expect(400, "GET", "/api/v1/search?q=gauge&limit=51", client, nil)
 	e.expect(200, "GET", p+"/context?task=gauge+replacement&max_tokens=2000", client, nil)
 	e.expect(200, "GET", p+"/context?max_tokens=200", client, nil) // small budget: truncated, with pointers
 	e.expect(400, "GET", p+"/context?max_tokens=1", client, nil)
@@ -726,6 +729,12 @@ func TestOpenAPIConformance(t *testing.T) {
 	e.expect(403, "GET", gp, client, nil)
 	if search := e.expect(200, "GET", p+"/search?q=Spanish", owner, nil).body["results"].([]any); len(search) != 0 {
 		t.Fatalf("project search found global memory: %v", search)
+	}
+	if search := e.expect(200, "GET", "/api/v1/search?q=Spanish", owner, nil).body["results"].([]any); len(search) != 1 || search[0].(map[string]any)["global"] != true {
+		t.Fatalf("search everywhere: %v", search)
+	}
+	if search := e.expect(200, "GET", "/api/v1/search?q=Spanish", client, nil).body["results"].([]any); len(search) != 0 {
+		t.Fatalf("search everywhere without global access: %v", search)
 	}
 
 	e.expect(404, "PUT", "/api/v1/clients/0196f0c2-0000-7000-8000-000000000000/access", owner, map[string]string{"access": "read"})

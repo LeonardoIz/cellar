@@ -123,9 +123,9 @@ type contextIn struct {
 }
 
 type searchIn struct {
-	Project string `json:"project" jsonschema:"project slug or ID"`
-	Query   string `json:"query" jsonschema:"plain words; every word must match"`
-	Limit   int    `json:"limit,omitempty" jsonschema:"1 to 50, default 10"`
+	Project *string `json:"project,omitempty" jsonschema:"project slug or ID; absent searches every project and Global"`
+	Query   string  `json:"query" jsonschema:"plain words; every word must match"`
+	Limit   int     `json:"limit,omitempty" jsonschema:"1 to 50, default 10"`
 }
 
 type readIn struct {
@@ -159,9 +159,12 @@ func (s *server) register(srv *mcp.Server) {
 			return s.svc.HybridContext(ctx, p, in.Project, in.Task, in.MaxTokens, s.sem)
 		})
 	add(s, srv, &mcp.Tool{Name: "search", Annotations: &retrieval,
-		Description: "Search current project objects, best first. If enabled by the owner, an embedding provider receives the query. Returns {results, search_modes} with fts5 and any semantic contribution. partial means nothing has every word, only some."},
+		Description: "Search one project, or all and Global (global: true, open with global.read). partial: only some words match. An embedding provider may receive a project query."},
 		func(ctx context.Context, p core.Principal, in searchIn) ([]byte, error) {
-			return encode(s.svc.HybridSearch(ctx, p, in.Project, in.Query, in.Limit, s.sem))
+			if in.Project == nil {
+				return encode(s.svc.SearchAll(ctx, p, in.Query, in.Limit))
+			}
+			return encode(s.svc.HybridSearch(ctx, p, *in.Project, in.Query, in.Limit, s.sem))
 		})
 	add(s, srv, &mcp.Tool{Name: "read", Annotations: ro,
 		Description: "Read one object at its current or a given revision, or only one Markdown section of it. A section result has {object_id, title, section, revision, current_revision, content}."},

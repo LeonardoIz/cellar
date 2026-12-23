@@ -318,7 +318,7 @@ func (s *Service) purge(ctx context.Context, authorID, id, limit string) error {
 		case trashObject: // unlogged: a client reads the log, and this may be a private note
 			return s.purgeObject(ctx, tx, t)
 		case trashGlobal:
-			return deleteRows(ctx, tx, id, `global_idempotency WHERE entry_id = ?`, `global_revisions WHERE entry_id = ?`, `global_entries WHERE id = ?`)
+			return deleteRows(ctx, tx, id, `global_fts WHERE entry_id = ?`, `global_idempotency WHERE entry_id = ?`, `global_revisions WHERE entry_id = ?`, `global_entries WHERE id = ?`)
 		case trashArtifact:
 			err = deleteArtifactRows(ctx, tx, id)
 		default:

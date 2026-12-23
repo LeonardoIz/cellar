@@ -794,3 +794,41 @@ func TestMigratesToSkills(t *testing.T) {
 		t.Error("deleted an object with revisions")
 	}
 }
+
+// Global memory gets its search index with the entries already there, except the removed ones.
+func TestMigrationBackfillsGlobalIndex(t *testing.T) {
+	dir, ctx := t.TempDir(), context.Background()
+	const n = 16 // before the migration under test
+	if err := CreateVersion(ctx, dir, n); err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", "file:"+dir+"/cellar.db?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO principals (id, kind, name, token_hash, created_at) VALUES ('o', 'owner', 'Owner', x'01', 'now')`,
+		`INSERT INTO global_entries VALUES ('g', 'context', 2, 'o', 'now'), ('s', 'skill', 1, 'o', 'now'), ('r', 'finding', 2, 'o', 'now')`,
+		`INSERT INTO global_revisions (entry_id, revision, action, removed, title, body, description, author_id, created_at) VALUES
+			('g', 1, 'create', 0, 'Rules', 'zephyr', '', 'o', 'now'), ('g', 2, 'update', 0, 'Rules', 'mistral', '', 'o', 'now'),
+			('s', 1, 'create', 0, 'deploy', 'Steps', 'When shipping', 'o', 'now'),
+			('r', 1, 'create', 0, 'Old', 'mistral', '', 'o', 'now'), ('r', 2, 'remove', 1, 'Old', 'mistral', '', 'o', 'now')`,
+	} {
+		if _, err := old.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%.80s: %v", q, err)
+		}
+	}
+	old.Close()
+
+	db := open(t, dir)
+	defer db.Close()
+	for query, want := range map[string]string{"mistral": "g", "shipping": "s", "steps": "s", "zephyr": ""} {
+		var got string
+		if err := db.Read.QueryRowContext(ctx, `SELECT coalesce(group_concat(entry_id), '') FROM global_fts WHERE global_fts MATCH ?`, query).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s finds %q, want %q", query, got, want)
+		}
+	}
+}
