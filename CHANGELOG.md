@@ -13,6 +13,8 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor v
 - **Settings**, **Account** shows when each connection was last used, counted from this version on. In the API it is `last_used_at` in `GET /api/v1/clients`.
 - **Settings** shows the installed version, with a link to its release notes.
 
+This version changes the database, and 0.3.0 refuses to open it afterwards.
+
 ## 0.3.0 - 2026-12-23
 
 - Entries and canvas cards can cite entries of other projects. In a note, write `[[slug:Title]]`. References name the project, over MCP and in the API too, with `project_id`, `project` and `project_slug`.
