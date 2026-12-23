@@ -999,6 +999,9 @@ textarea.board-inline { position: absolute; z-index: 1; min-height: 0; margin: 0
 .board-empty > div { max-width: 30rem; padding: 1.5rem; text-align: center; pointer-events: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 .board-empty .actions { justify-content: center; }
 .board-menu { position: absolute; z-index: 5; top: 8px; left: 8px; width: min(360px, calc(100% - 16px)); max-height: calc(100% - 16px); overflow: auto; padding: 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-lg); }
+.board-stage.over { box-shadow: inset 0 0 0 3px var(--accent); }
+.board-files { position: absolute; z-index: 6; top: 8px; left: 8px; width: min(440px, calc(100% - 16px)); max-height: calc(100% - 16px); overflow: auto; }
+.board-files .attach-panel { margin: 0; box-shadow: var(--shadow-lg); }
 .board-menu.end { left: auto; right: 8px; width: auto; display: flex; flex-direction: column; padding: 4px; }
 .board-menu.end button { justify-content: flex-start; }
 .board-menu h2 { margin: 0; font-size: var(--base); }

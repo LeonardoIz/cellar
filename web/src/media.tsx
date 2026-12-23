@@ -110,7 +110,7 @@ export function Attachment({ api, projectId, src, alt, onOpen }: { api: Api; pro
 
 // ---------- Attaching ----------
 
-export type AttachTarget = { api: Api; projectId: string; projectName: string; isPrivate: boolean; onUploading?: (busy: boolean) => void; disabled?: boolean; onOpen?: (id: string, revision: number) => void };
+export type AttachTarget = { api: Api; projectId: string; projectName: string; isPrivate: boolean; place?: "canvas"; onUploading?: (busy: boolean) => void; disabled?: boolean; onOpen?: (id: string, revision: number) => void };
 type Item = { file: File; key: string; kind?: Kind; problem?: string; state: "waiting" | "sending" | "done" | "failed"; error?: string };
 
 // The Markdown for an uploaded file, pinned to its bytes. Brackets in the name are escaped, the name is percent-encoded.
@@ -123,8 +123,10 @@ export function attachmentMarkdown(a: Pick<Artifact, "digest" | "filename">) {
 const head = async (f: File) => String.fromCharCode(...new Uint8Array(await f.slice(0, 32).arrayBuffer()));
 
 // Files to attach wait here, uploaded only when the owner confirms. Each file keeps its Idempotency-Key, so Try again
-// after a lost answer returns the stored artifact instead of a second one. insert puts Markdown at the cursor.
-export function useAttach(target: AttachTarget | undefined, insert: (md: string) => void) {
+// after a lost answer returns the stored artifact instead of a second one. insert receives each stored artifact. A canvas
+// takes only the images it can draw.
+export function useAttach(target: AttachTarget | undefined, insert: (a: Artifact, file: File) => void) {
+  const canvas = target?.place === "canvas";
   const [items, setItems] = useState<Item[]>([]);
   const [note, setNote] = useState("");
   const [agreed, setAgreed] = useState(false);
@@ -152,6 +154,8 @@ export function useAttach(target: AttachTarget | undefined, insert: (md: string)
       files.map(async (file): Promise<Item> => {
         const m = file.size ? sniff(await head(file).catch(() => "")) : null;
         const item: Item = { file, key: `ui-attach-${crypto.randomUUID()}`, state: "waiting" };
+        if (canvas && m?.kind !== "image") return { ...item, problem: "Not a PNG, JPEG, GIF or WebP image." };
+        if (canvas && file.size > MAX_PREVIEW) return { ...item, problem: `Over ${fileSize(MAX_PREVIEW)}, too large for a canvas.` };
         return m ? { ...item, kind: m.kind } : { ...item, problem: `Not ${KINDS}. Upload other files from Artifacts.` };
       }),
     );
@@ -176,7 +180,7 @@ export function useAttach(target: AttachTarget | undefined, insert: (md: string)
       try {
         const q = `/artifacts?filename=${encodeURIComponent(it.file.name)}`;
         const a = await target.api<Artifact>(p(target.projectId, q), { method: "POST", body: it.file, headers: { "Idempotency-Key": it.key } });
-        if (live.current) insert(attachmentMarkdown(a));
+        if (live.current) insert(a, it.file);
         set(i, { state: "done" });
         done++;
       } catch (err) {
@@ -188,14 +192,14 @@ export function useAttach(target: AttachTarget | undefined, insert: (md: string)
     target.onUploading?.(false);
     if (failed) return;
     setItems([]);
-    setNote(`Uploaded ${done === 1 ? "1 file" : `${done} files`} to the artifacts of ${target.projectName} and inserted ${done === 1 ? "its link" : "their links"}. Uploads stay in the project even if you discard this draft.`);
+    setNote(`Uploaded ${done === 1 ? "1 file" : `${done} files`} to the artifacts of ${target.projectName} and ${canvas ? `placed ${done === 1 ? "it" : "them"} here` : `inserted ${done === 1 ? "its link" : "their links"}`}. Uploads stay in the project even if you discard this draft.`);
   }
 
   const valid = items.filter((i) => !i.problem && i.state !== "done").length;
   const panel = (
     <>
-      <input ref={input} type="file" multiple hidden accept="image/png,image/jpeg,image/gif,image/webp,audio/*,video/mp4,video/webm" onChange={(e) => (void stage([...(e.target.files ?? [])]), (e.target.value = ""))} />
-      {note && <p className="hint attach-note" role="status">{note}</p>}
+      <input ref={input} type="file" multiple hidden accept={`image/png,image/jpeg,image/gif,image/webp${canvas ? "" : ",audio/*,video/mp4,video/webm"}`} onChange={(e) => (void stage([...(e.target.files ?? [])]), (e.target.value = ""))} />
+      {note && !canvas && <p className="hint attach-note" role="status">{note}</p>}
       {items.length > 0 && target && (
         <section className="attach-panel" aria-labelledby="attach-title">
           <p id="attach-title" className="strong">Upload to {target.projectName}?</p>
@@ -213,11 +217,11 @@ export function useAttach(target: AttachTarget | undefined, insert: (md: string)
           </ul>
           <p className="hint privacy">
             Uploaded files become artifacts of {target.projectName}: every connected client and agent can list, read and download
-            them. Uploading stores them at once, and they stay in the project even if you discard this draft or delete the link.
+            them. Uploading stores them at once, and they stay in the project even if you discard this draft or {canvas ? "remove the image" : "delete the link"}.
           </p>
           {target.isPrivate && (
             <>
-              <p className="hint privacy privacy-private">This note is private, but its attachments will not be. Do not attach anything you want to keep to yourself.</p>
+              <p className="hint privacy privacy-private">This {canvas ? "canvas is private, but the images placed on it" : "note is private, but its attachments"} will not be. Do not {canvas ? "upload" : "attach"} anything you want to keep to yourself.</p>
               <label className="attach-agree">
                 <input type="checkbox" checked={agreed} disabled={sending} onChange={(e) => setAgreed(e.target.checked)} />
                 Share these files with every client of {target.projectName}
@@ -226,7 +230,7 @@ export function useAttach(target: AttachTarget | undefined, insert: (md: string)
           )}
           <div className="actions">
             <button type="button" disabled={target.disabled || sending || !valid || (target.isPrivate && !agreed)} onClick={() => void upload()}>
-              {sending ? "Uploading…" : items.some((i) => i.state === "failed") ? "Try again" : valid === 1 ? "Upload and insert" : `Upload ${valid} and insert`}
+              {sending ? "Uploading…" : items.some((i) => i.state === "failed") ? "Try again" : valid > 1 ? `Upload ${valid} and ${canvas ? "place" : "insert"}` : `Upload and ${canvas ? "place" : "insert"}`}
             </button>
             <button type="button" className="secondary" disabled={sending} onClick={() => { ++staged.current; setItems([]); }}>
               {items.some((i) => i.state === "done") ? "Close" : "Cancel"}
@@ -236,5 +240,5 @@ export function useAttach(target: AttachTarget | undefined, insert: (md: string)
       )}
     </>
   );
-  return { stage, choose: () => input.current?.click(), panel };
+  return { stage, choose: () => input.current?.click(), panel, note };
 }

@@ -16,6 +16,8 @@ type Props = {
   readOnly?: boolean;
   onChange?: (els: El[], merge?: string) => void; // merge: consecutive changes with the same key are one undo step
   history?: { undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean };
+  // Images from outside: staged for consent, then placed around a point of the canvas. panel asks; note reports.
+  files?: { stage: (files: File[], at: { x: number; y: number }) => void; choose: (at: { x: number; y: number }) => void; panel: ReactNode; note: string };
   picking?: { selfId: string; canvasType: string; onCardInfo: (objectId: string, info: CardInfo) => void };
 };
 
@@ -73,6 +75,18 @@ export function rasterImage(api: Api, projectId: string, artifactId: string, rev
     cache.set(key, got);
   }
   return got;
+}
+
+// The size to place an image at, from the file itself; the default when the browser cannot decode it.
+export async function naturalSize(file: Blob): Promise<{ width: number; height: number }> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const size = M.imageSize(bitmap.width, bitmap.height);
+    bitmap.close();
+    return size;
+  } catch {
+    return M.imageSize(0, 0);
+  }
 }
 
 const ICON: Record<string, ReactNode> = {
@@ -336,7 +350,7 @@ function InlineText({ e, b, view, selectAll, onText, onClose }: { e: El; b: M.Bo
 
 // The visual board: an SVG scene with pan, zoom, selection, moves and resizes by pointer, touch and keyboard.
 // It never renders HTML from the content: every string becomes an SVG text node.
-export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnly, onChange, history, picking }: Props) {
+export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnly, onChange, history, files, picking }: Props) {
   const uid = useId().replace(/:/g, "");
   const head = `cv-head-${uid}`;
   const svg = useRef<SVGSVGElement>(null);
@@ -352,6 +366,7 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
   const [note, setNote] = useState("");
   const [areaMode, setAreaMode] = useState(false); // dragging the background selects instead of panning
   const [area, setArea] = useState<M.Box | null>(null);
+  const [over, setOver] = useState(false); // files are being dragged over the board
   const [guides, setGuides] = useState<M.Guide[]>([]);
   const [inline, setInline] = useState<{ id: string; n: number; selectAll: boolean } | null>(null);
   const inlineN = useRef(0);
@@ -418,10 +433,12 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
   const clipboard = useRef<(e: ClipboardEvent) => void>(() => {});
   clipboard.current = (e) => {
     const at = document.activeElement;
-    if (!editable || !e.clipboardData || !at || !svg.current?.closest(".board")?.contains(at) || at.matches("input, textarea, select")) return;
+    if (!editable || !e.clipboardData || !at || (at !== document.body && !svg.current?.closest(".board")?.contains(at)) || at.matches("input, textarea, select")) return;
     if (e.type === "paste") {
       const raw = e.clipboardData.getData(CLIP);
+      const list = [...(e.clipboardData.files ?? [])];
       if (raw) e.preventDefault(), paste(raw);
+      else if (list.length && files) e.preventDefault(), files.stage(list, center());
       return;
     }
     const clip = M.pick(elements, selected);
@@ -439,6 +456,10 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
     for (const t of ["copy", "cut", "paste"] as const) document.addEventListener(t, on);
     return () => { for (const t of ["copy", "cut", "paste"] as const) document.removeEventListener(t, on); };
   }, []);
+
+  useEffect(() => {
+    if (files?.note) setNote(files.note);
+  }, [files?.note]);
 
   // The part of the board on screen, in canvas coordinates.
   function visible(): M.Box {
@@ -791,7 +812,24 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
         <Tool icon="export" label="Export" onClick={() => setMenu(menu === "export" ? null : "export")} pressed={menu === "export"} />
       </div>
 
-      <div className="board-stage" ref={stage} style={{ backgroundSize: `${24 * view.zoom}px ${24 * view.zoom}px`, backgroundPosition: `${view.x}px ${view.y}px` }}>
+      <div
+        className={`board-stage${over ? " over" : ""}`}
+        ref={stage}
+        onDragOver={(e) => {
+          if (!editable || !files || !e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+          setOver(true);
+        }}
+        onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(false)}
+        onDrop={(e) => {
+          if (!editable || !files || !e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setOver(false);
+          const at = local(e.clientX, e.clientY);
+          files.stage([...e.dataTransfer.files], { x: (at.x - view.x) / view.zoom, y: (at.y - view.y) / view.zoom });
+        }}
+        style={{ backgroundSize: `${24 * view.zoom}px ${24 * view.zoom}px`, backgroundPosition: `${view.x}px ${view.y}px` }}>
         <svg
           ref={svg}
           className={`board-svg${areaMode && editable ? " picking" : ""}`}
@@ -882,6 +920,7 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
           </div>
         )}
 
+        {editable && files && <div className="board-files">{files.panel}</div>}
         {menu === "export" && (
           <div className="board-menu end" role="menu" aria-label="Export">
             <button type="button" role="menuitem" className="quiet" onClick={() => exportAs("png")}>PNG image</button>
@@ -910,9 +949,10 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
             api={api}
             projectId={projectId}
             onClose={() => setMenu(null)}
-            onPick={(a) => {
+            onUpload={files && (() => (setMenu(null), files.choose(center())))}
+            onPick={(a, size) => {
               const at = center();
-              add(M.make("image", at.x, at.y, { artifact_id: a.id, revision: a.revision, text: a.filename }));
+              add(M.make("image", at.x, at.y, { artifact_id: a.id, revision: a.revision, text: a.filename }, size));
             }}
           />
         )}
@@ -1051,7 +1091,7 @@ function CardPicker({ api, projectId, selfId, canvasType, onPick, onClose }: { a
   );
 }
 
-function ImagePicker({ api, projectId, onPick, onClose }: { api: Api; projectId: string; onPick: (a: Artifact) => void; onClose: () => void }) {
+function ImagePicker({ api, projectId, onPick, onUpload, onClose }: { api: Api; projectId: string; onPick: (a: Artifact, size: { width: number; height: number }) => void; onUpload?: () => void; onClose: () => void }) {
   const list = useLoad(() => api<{ artifacts: Artifact[] }>(p(projectId, "/artifacts")).then((r) => r.artifacts), [api, projectId]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -1059,8 +1099,8 @@ function ImagePicker({ api, projectId, onPick, onClose }: { api: Api; projectId:
     setBusy(a.id);
     setError("");
     try {
-      await rasterImage(api, projectId, a.id, a.revision);
-      onPick(a);
+      const url = await rasterImage(api, projectId, a.id, a.revision);
+      onPick(a, await naturalSize(new Blob([Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), (c) => c.charCodeAt(0))])));
     } catch (err) {
       setError(`${a.filename}: ${message(err)}`);
     } finally {
@@ -1073,7 +1113,7 @@ function ImagePicker({ api, projectId, onPick, onClose }: { api: Api; projectId:
         <h2>Place an image</h2>
         <button type="button" className="link" onClick={onClose}>Close</button>
       </div>
-      <Loaded state={list} what="artifacts" empty="This project has no artifacts yet. Upload an image as an artifact first.">
+      <Loaded state={list} what="artifacts" empty="This project has no artifacts yet.">
         {(all) => (
           <ul className="lines picker">
             {all.map((a) => (
@@ -1088,7 +1128,8 @@ function ImagePicker({ api, projectId, onPick, onClose }: { api: Api; projectId:
         )}
       </Loaded>
       {error && <p role="alert" className="error small">{error}</p>}
-      <p className="hint">PNG, JPEG, GIF or WebP up to 4 MiB, checked from the file itself.</p>
+      {onUpload && <div className="actions"><button type="button" className="secondary small" onClick={onUpload}>Upload images</button></div>}
+      <p className="hint">PNG, JPEG, GIF or WebP up to 4 MiB, checked from the file itself.{onUpload && " You can also paste or drop images on the canvas."}</p>
     </div>
   );
 }
