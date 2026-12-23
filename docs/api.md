@@ -22,6 +22,7 @@ Every change adds an immutable revision, numbered from 1. Undoing and deleting a
 
 - **Conflicts.** An update sends `expected_revision`, the last revision it saw. If the object changed since, the answer is `409` with `error.current_revision`.
 - **Handoffs.** `status` set to `done` in `fields` closes one, and context leaves it out. An update replaces every field, so send it again to keep a handoff closed.
+- **Historical entries.** `status` set to `historical` in `fields` marks a superseded document, note, finding or decision, canvases included: context leaves it out, and listings, search and the overview flag it with `historical`. `replaced_by` may name the entry that replaces it; the reference to it is added if missing. Send both again to keep them. Canvas edits keep them by themselves.
 - **Pages.** The history returns 100 revisions unless `limit` says otherwise. While older ones remain, the answer has `next_before`, to pass as `before`. A list of objects is complete unless you send `limit`, and then continues with `next_after` and `after`.
 - **Retries.** With an `Idempotency-Key` header, repeating a write returns the first result. The same key with a different request is `409`.
 - **References** pin a revision of another object and optionally a section, by its exact heading. At most 50. The object can be in another project: its `object_id` is enough to cite it, and the answer then adds `project_id`, `project` and `project_slug`. `GET …/objects/{object}/citations` lists the objects of every project that cite one.

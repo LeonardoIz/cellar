@@ -33,6 +33,8 @@ Drafts live only in the open page. Leaving one asks first.
 
 **Revisions and conflicts.** Every save adds a revision. If someone else saved first, Cellar shows their version beside your draft and you choose which to keep. **Revision history** compares revisions and undoes the last one.
 
+**Superseded entries.** Choose **Mark as historical** on a document, canvas, note, finding or decision that no longer holds, and optionally say which entry replaces it. Agents stop receiving it as context, but it stays searchable and shows that it is historical. **Mark as current** brings it back.
+
 **Handoffs** say where a piece of work stands and what comes next. Choose **Mark as done** when it is finished: agents then stop receiving it as context, but it stays searchable, and **Reopen** brings it back.
 
 **Canvases** hold text, sticky notes, shapes, groups, images, cards that cite an entry of any project and arrows. Double-click an element, or press Enter, to write on it. Copy, cut and paste also work between canvases, and Ctrl+D duplicates. Drag the background with Shift, or with **Select an area**, to select several elements and then align or distribute them. A dragged element snaps to its neighbours; hold Alt to move it freely. Bring elements to the front or send them to the back with `]` and `[`; groups stay below the rest and arrows between both. An arrow can start and end at a fixed side, with an arrowhead at either end. Paste or drop images to place them: they become artifacts too, so Cellar asks first. If an agent changes a canvas while you edit it, your changes are applied on top of its revision. Export a canvas as PNG, SVG or JSON.

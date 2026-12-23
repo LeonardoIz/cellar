@@ -200,6 +200,10 @@ func (l *loader) load() error {
 		b.Summary.Revisions += len(b.Objects[i].Revisions)
 	}
 	b.Summary.Objects = len(b.Objects)
+	needed := slices.ContainsFunc(b.Objects, func(o Object) bool { return slices.ContainsFunc(o.Revisions, historical) })
+	if needed != (m.Version == VersionHistorical) {
+		return bad("version %d does not match what the revisions use", m.Version)
+	}
 	used := map[string]bool{}
 	b.Artifacts = make([]Artifact, len(m.Artifacts))
 	for i, e := range m.Artifacts {
@@ -262,7 +266,9 @@ func (l *loader) readJSON(rel string, v any) error {
 
 func (l *loader) manifest() error {
 	m := &l.b.Manifest
-	if want := map[bool]int{true: VersionExternal, false: Version}[len(m.External) > 0]; m.Format != Format || m.Version != want {
+	// load checks that VersionHistorical is used exactly when it is needed.
+	if want := map[bool]int{true: VersionExternal, false: Version}[len(m.External) > 0]; m.Format != Format ||
+		m.Version != want && m.Version != VersionHistorical {
 		return bad("unsupported format %q version %d", m.Format, m.Version)
 	}
 	p := m.Project
@@ -565,6 +571,9 @@ func (l *loader) contents(objects map[string]*Object) error {
 			}
 			if err := core.ValidateDraft(core.Draft{Type: o.Type, Title: r.Title, Body: body, Fields: r.Fields, References: refs}); err != nil {
 				return bad("object %s revision %d: %v", o.ID, r.Revision, err)
+			}
+			if r.Fields[core.FieldReplacedBy] == o.ID {
+				return bad("object %s revision %d: an entry cannot replace itself", o.ID, r.Revision)
 			}
 			if raw, ok := r.Fields[core.FieldCanvas]; ok {
 				c, _ := core.ParseCanvas(raw) // valid: ValidateDraft parsed it

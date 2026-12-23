@@ -99,7 +99,7 @@ export function referenceDiff(a: Reference[] | null, b: Reference[] | null) {
   return diff(lines(a), lines(b), true);
 }
 
-const FIELD: Record<string, string> = { progress: "Progress", next_action: "Next action", status: "Status", description: "When to use it" };
+const FIELD: Record<string, string> = { progress: "Progress", next_action: "Next action", status: "Status", replaced_by: "Replaced by", description: "When to use it" };
 
 type Props = { api: Api; projectId: string; selected: CellarObject };
 
@@ -126,7 +126,9 @@ function Panes({ a, b }: { a: CellarObject; b: CellarObject }) {
   const rows: { label: string; d: [Segment[], Segment[]] }[] = [{ label: "Title", d: diff(a.title, b.title) }];
   // A canvas's JSON is never shown: its derived text is the body.
   const keys = [...new Set([...Object.keys(a.fields ?? {}), ...Object.keys(b.fields ?? {})])].filter((k) => k !== "canvas");
-  for (const k of keys) rows.push({ label: FIELD[k] ?? k, d: diff(a.fields?.[k] ?? "", b.fields?.[k] ?? "") });
+  // The replacement is stored as an ID: its title is in the reference to it.
+  const value = (x: CellarObject, k: string) => (k === "replaced_by" && x.references?.find((r) => r.object_id === x.fields?.[k])?.title) || (x.fields?.[k] ?? "");
+  for (const k of keys) rows.push({ label: FIELD[k] ?? k, d: diff(value(a, k), value(b, k)) });
   rows.push({ label: a.format === "canvas" ? "Canvas text" : "Body", d: diff(a.body, b.body) });
   rows.push({ label: "References", d: referenceDiff(a.references, b.references) });
   return (

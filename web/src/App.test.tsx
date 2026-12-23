@@ -146,7 +146,7 @@ function seed() {
   ];
 }
 
-const summary = (o: Obj, r: Rev) => ({ object_id: o.id, type: o.type, revision: r.revision, action: r.action, undoes: r.undoes, removed: r.removed, format: r.fields.canvas ? "canvas" : "markdown", title: r.title, ...(o.type === "handoff" && r.fields.status === "done" && { closed: true }), author: r.author, created_at: r.created_at });
+const summary = (o: Obj, r: Rev) => ({ object_id: o.id, type: o.type, revision: r.revision, action: r.action, undoes: r.undoes, removed: r.removed, format: r.fields.canvas ? "canvas" : "markdown", title: r.title, ...(o.type === "handoff" && r.fields.status === "done" && { closed: true }), ...(r.fields.status === "historical" && { historical: true }), author: r.author, created_at: r.created_at });
 const full = (o: Obj, r: Rev) => ({ ...summary(o, r), id: o.id, current_revision: o.revs.length, body: r.body, fields: r.fields, references: r.references, ...(citing(o.id).length && { cited_by: citing(o.id).length }) });
 // Every entry that cites id now, with its project.
 const citing = (id: string) =>
@@ -539,9 +539,12 @@ async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
         return json(409, { error: { code: "conflict", message: `conflict: expected revision ${b.expected_revision} but the object is at revision ${cur} by ${by}`, current_revision: cur } });
       }
       if (o.type === "handoff" && !b.fields?.next_action?.trim()) return invalid("a handoff needs a next_action field");
+      // Like the server, a new replacement is cited even if the request leaves it out.
+      const given = (b.references ?? []) as { object_id: string }[];
+      const by = b.fields?.replaced_by;
       let references;
       try {
-        references = resolveRefs(store, o.type, b.references as []);
+        references = resolveRefs(store, o.type, (by && !given.some((x) => x.object_id === by) ? [...given, { object_id: by }] : given) as []);
       } catch (e) {
         return invalid(String(e));
       }
@@ -798,7 +801,7 @@ test("shows activity, handoff fields and cited versus current section, rendering
   expect(await within(current).findByText("Gauge G-7 drifts 9 mm per month.")).toBeTruthy();
 
   await user.click(screen.getByRole("button", { name: "Open r1" }));
-  expect(await screen.findByText(/Historical revision. The current revision is r2./)).toBeTruthy();
+  expect(await screen.findByText(/Earlier revision. The current revision is r2./)).toBeTruthy();
   expect(screen.getByText(/drifts 4 mm/)).toBeTruthy();
 });
 
@@ -2858,7 +2861,7 @@ test("live changes refresh lists and the open revision's metadata in one batch, 
   change({ kind: "objects", project_id: "p2", object_id: "pier", revision: 1 });
 
   expect(await within(detailPane()).findByText("r2 of r3")).toBeTruthy();
-  expect(screen.getByText(/Historical revision. The current revision is r3./)).toBeTruthy();
+  expect(screen.getByText(/Earlier revision. The current revision is r3./)).toBeTruthy();
   expect(within(detailPane()).getByText(/drifts 9 mm/)).toBeTruthy(); // still the chosen revision
   // The Activity list behind the entry refreshed too.
   expect(await screen.findByRole("button", { name: /Request a second quote/, hidden: true })).toBeTruthy();
@@ -3655,7 +3658,7 @@ test("a historical revision compares with the current one on demand: fields, bod
   await openHistory(user);
   expect(screen.queryByRole("button", { name: "Compare revisions" })).toBeNull(); // the current revision has nothing to compare
   await user.click(within(detailPane()).getByRole("button", { name: "r2 updated" }));
-  await screen.findByText(/Historical revision. The current revision is r3./);
+  await screen.findByText(/Earlier revision. The current revision is r3./);
   const before = currentGets("handoff", 3);
 
   const toggle = screen.getByRole("button", { name: "Compare revisions" });
@@ -3702,7 +3705,7 @@ test("a comparison never shows a stale current revision when the owner navigates
   await openChange(user, /Decide G-7 replacement/);
   await openHistory(user);
   await user.click(within(detailPane()).getByRole("button", { name: "r2 updated" }));
-  await screen.findByText(/Historical revision. The current revision is r3./);
+  await screen.findByText(/Earlier revision. The current revision is r3./);
 
   // A slow current revision answered after choosing r1 never opens a comparison there.
   const slow = deferred();
@@ -4078,6 +4081,62 @@ test("Home continues with the open handoff, not a newer finished one, and Memory
   await backToList(user);
   const rows = within(await screen.findByRole("region", { name: "Handoffs" })).getAllByRole("listitem");
   expect(rows.map((r) => /Done/.test(r.textContent!))).toEqual([false, true]);
+});
+
+const addFinding = () => (byProject.p1.drift = { id: "drift", type: "finding", revs: [rev(1, "Gauge G-7 drifts", { created_at: t(3), body: "4 mm per month." })] });
+
+test("an entry is marked as historical with its replacement, flagged in lists and marked as current again", async () => {
+  addFinding();
+  const user = await signIn();
+  await goSection(user, "Memory");
+  await user.click(await screen.findByRole("button", { name: /Gauge G-7 drifts/ }));
+  const before = objects.drift.revs[0];
+
+  const open = await screen.findByRole("button", { name: "Mark as historical" });
+  await user.click(open);
+  const picker = await screen.findByRole("group", { name: "Mark as historical" });
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("group", { name: "Mark as historical" })).toBeNull();
+  expect(document.activeElement).toBe(open);
+  await user.click(open);
+
+  const group = await screen.findByRole("group", { name: "Mark as historical" });
+  const select = await within(group).findByLabelText("Replaced by (optional)");
+  expect(within(select).queryByRole("option", { name: /Gauge G-7 drifts|Budget worries/ })).toBeNull(); // itself and a note
+  await user.selectOptions(select, "report");
+  await user.click(within(group).getByRole("button", { name: "Mark as historical" }));
+  expect(await screen.findByText("Agents no longer get it as context.", { exact: false })).toBeTruthy();
+  expect(picker.isConnected).toBe(false);
+  const post = calls.filter((c) => c.method === "POST").at(-1)!;
+  expect(post.path).toBe("/projects/p1/objects/drift/revisions");
+  expect(post.body).toMatchObject({ expected_revision: 1, title: before.title, body: before.body, fields: { status: "historical", replaced_by: "report" } });
+  const flagged = () => within(screen.getByRole("region", { name: "Findings" })).queryByText("Historical");
+  await backToList(user);
+  await waitFor(() => expect(flagged()).toBeTruthy());
+
+  await user.click(screen.getByRole("button", { name: /Gauge G-7 drifts/ }));
+  const title = objects.report.revs.at(-1)!.title;
+  await user.click(within((await screen.findByText("Replaced by")).closest("dl")!).getByRole("button", { name: title }));
+  expect(await screen.findByRole("heading", { level: 1, name: title })).toBeTruthy();
+  await user.click(within(screen.getByRole("region", { name: "Revision detail" })).getAllByRole("button")[0]); // back to the entry
+
+  await user.click(await screen.findByRole("button", { name: "Mark as current" }));
+  expect(await screen.findByRole("button", { name: "Mark as historical" })).toBeTruthy();
+  expect(objects.drift.revs.at(-1)!.fields).toEqual({});
+  expect(screen.queryByText("Replaced by")).toBeNull();
+});
+
+test("marking as historical without a replacement reports a failed save", async () => {
+  addFinding();
+  const user = await signIn();
+  await goSection(user, "Memory");
+  await user.click(await screen.findByRole("button", { name: /Gauge G-7 drifts/ }));
+  await user.click(await screen.findByRole("button", { name: "Mark as historical" }));
+  objects.drift.revs.push(rev(2, "Gauge G-7 drifts fast", { created_at: t(40) })); // meanwhile
+  await user.click(within(await screen.findByRole("group", { name: "Mark as historical" })).getByRole("button", { name: "Mark as historical" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Not saved: conflict");
+  expect(calls.filter((c) => c.method === "POST").at(-1)!.body).toMatchObject({ fields: { status: "historical" } });
+  expect((calls.filter((c) => c.method === "POST").at(-1)!.body as { fields: object }).fields).not.toHaveProperty("replaced_by");
 });
 
 test("a search that finds only some of the words says so", async () => {

@@ -255,7 +255,7 @@ func catalog(svc *core.Service) []registry.Operation {
 			func(ctx context.Context, p core.Principal, in revertIn) (revertedOut, error) {
 				return revertedOut{in.ID}, svc.Revert(ctx, p, in.ID)
 			}),
-		registry.New(read("objects.list", "List a project's current objects (documents, findings, decisions, handoffs) with ID, type, revision, title and author, in pages, to find IDs for read and references. closed marks a finished handoff.", registry.PermObjectsRead),
+		registry.New(read("objects.list", "List a project's current objects (documents, findings, decisions, handoffs): ID, type, revision, title, author, in pages, for read and references. closed: finished handoff. historical: superseded.", registry.PermObjectsRead),
 			func(ctx context.Context, p core.Principal, in listObjectsIn) (objectsOut, error) {
 				list, next, err := documents.ListPage(ctx, svc, p, in.Project, core.ListOptions{Type: in.Type, After: in.After, Limit: in.Limit})
 				return objectsOut{list, next}, err

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,23 +30,30 @@ const (
 // objectFields lists the extra fields each type accepts. A handoff's title is its objective; a
 // skill's title is its name.
 var objectFields = map[string][]string{
-	TypeDocument: {FieldCanvas},
-	TypeNote:     {FieldCanvas},
-	TypeFinding:  nil,
-	TypeDecision: nil,
+	TypeDocument: {FieldCanvas, FieldStatus, FieldReplacedBy},
+	TypeNote:     {FieldCanvas, FieldStatus, FieldReplacedBy},
+	TypeFinding:  {FieldStatus, FieldReplacedBy},
+	TypeDecision: {FieldStatus, FieldReplacedBy},
 	TypeHandoff:  {"progress", "next_action", FieldStatus},
 	TypeSkill:    {FieldDescription},
 }
 
-// FieldStatus of a handoff is StatusDone once its work is finished, and absent while it is
-// open. Context leaves out finished handoffs.
+// FieldStatus of a handoff is StatusDone once its work is finished, and of a document, note,
+// finding or decision StatusHistorical once it is superseded. It is absent otherwise. Context
+// leaves out both. FieldReplacedBy may name the entry that replaces a historical one, which
+// one of the revision's references must cite.
 const (
-	FieldStatus = "status"
-	StatusDone  = "done"
+	FieldStatus      = "status"
+	StatusDone       = "done"
+	StatusHistorical = "historical"
+	FieldReplacedBy  = "replaced_by"
 )
 
 // closedColumn is true for the current state r of a finished handoff o.
 const closedColumn = `(o.type = 'handoff' AND coalesce(json_extract(r.fields, '$.status'), '') = 'done')`
+
+// historicalColumn is true for the current state r of a historical entry.
+const historicalColumn = `(coalesce(json_extract(r.fields, '$.status'), '') = 'historical')`
 
 const (
 	maxObjectBody  = 256 << 10
@@ -151,6 +159,8 @@ type Change struct {
 	Description string `json:"description,omitempty"`
 	// Closed marks a finished handoff.
 	Closed bool `json:"closed,omitempty"`
+	// Historical marks a superseded entry.
+	Historical bool `json:"historical,omitempty"`
 	// Excerpt is a short plain-text line from a current, non-removed entry, set only by
 	// ListObjectsWithExcerpts.
 	Excerpt string `json:"excerpt,omitempty"`
@@ -202,6 +212,9 @@ func (s *Service) CreateObject(ctx context.Context, actor Principal, projectRef,
 	if err := prepareCanvas(&d); err != nil {
 		return Object{}, err
 	}
+	if err := settleReplacement(&d, "", replacement{}); err != nil {
+		return Object{}, err
+	}
 	if err := validDraft(d); err != nil {
 		return Object{}, err
 	}
@@ -242,6 +255,13 @@ func (s *Service) UpdateObject(ctx context.Context, actor Principal, projectRef,
 			return "", 0, fmt.Errorf("%w: the format of an object cannot change; a canvas is edited through fields.canvas", ErrInvalid)
 		}
 		if err := prepareCanvas(&d); err != nil {
+			return "", 0, err
+		}
+		prev, err := loadReplacement(ctx, tx, objectID, h.current)
+		if err != nil {
+			return "", 0, err
+		}
+		if err := settleReplacement(&d, objectID, prev); err != nil {
 			return "", 0, err
 		}
 		if err := validDraft(d); err != nil {
@@ -536,8 +556,17 @@ func validDraft(d Draft) error {
 			}
 			continue
 		}
-		if k == FieldStatus && v != StatusDone {
-			return fmt.Errorf("%w: the status of a handoff is %q or absent", ErrInvalid, StatusDone)
+		if k == FieldStatus {
+			want := StatusHistorical
+			if d.Type == TypeHandoff {
+				want = StatusDone
+			}
+			if v != want {
+				return fmt.Errorf("%w: the status of a %s is %q or absent", ErrInvalid, d.Type, want)
+			}
+		}
+		if k == FieldReplacedBy && (d.Fields[FieldStatus] != StatusHistorical || !cites(d.References, v)) {
+			return fmt.Errorf("%w: replaced_by needs status %q and a reference to that entry", ErrInvalid, StatusHistorical)
 		}
 		if utf8.RuneCountInString(v) > maxFieldRunes || !utf8.ValidString(v) {
 			return fmt.Errorf("%w: field %q must be valid UTF-8 of at most %d characters", ErrInvalid, k, maxFieldRunes)
@@ -558,6 +587,74 @@ func validDraft(d Draft) error {
 		if r.ObjectID == "" || len(r.Section) > 200 {
 			return fmt.Errorf("%w: reference %d needs an object_id and a section of at most 200 bytes", ErrInvalid, i+1)
 		}
+	}
+	return nil
+}
+
+func cites(refs []RefInput, objectID string) bool {
+	return slices.ContainsFunc(refs, func(r RefInput) bool { return r.ObjectID == objectID })
+}
+
+// replacement is what a revision says replaces its entry, zero if nothing does.
+type replacement struct {
+	id   string
+	ref  RefInput // the reference to it
+	card bool     // a canvas card makes that reference
+}
+
+func loadReplacement(ctx context.Context, tx *sql.Tx, objectID string, rev int) (replacement, error) {
+	var p replacement
+	var canvas string
+	err := tx.QueryRowContext(ctx, `SELECT coalesce(json_extract(fields, '$.replaced_by'), ''), coalesce(json_extract(fields, '$.canvas'), '')
+		FROM revisions WHERE object_id = ? AND revision = ?`, objectID, rev).Scan(&p.id, &canvas)
+	if err != nil || p.id == "" {
+		return p, err
+	}
+	p.ref.ObjectID = p.id
+	if err := tx.QueryRowContext(ctx, `SELECT target_revision, section FROM refs WHERE object_id = ? AND revision = ? AND target_id = ?
+		ORDER BY position LIMIT 1`, objectID, rev, p.id).Scan(&p.ref.Revision, &p.ref.Section); err != nil {
+		return p, err
+	}
+	if canvas != "" {
+		c, err := ParseCanvas(canvas)
+		if err != nil {
+			return p, err
+		}
+		p.card = cites(cardRefs(c), p.id)
+	}
+	return p, nil
+}
+
+// settleReplacement keeps fields.replaced_by of a new revision of objectID, empty for a new
+// object, in step with its references. A new replacement gains a reference if none cites it.
+// The one of the previous revision is dropped, without failing the edit, when the entry is
+// no longer historical or its reference is gone. A canvas's references are those of its
+// cards, so it keeps the reference to its replacement beside them.
+func settleReplacement(d *Draft, objectID string, prev replacement) error {
+	id := d.Fields[FieldReplacedBy]
+	if id == "" {
+		return nil
+	}
+	if id == objectID {
+		return fmt.Errorf("%w: an entry cannot replace itself", ErrInvalid)
+	}
+	raw, canvas := d.Fields[FieldCanvas]
+	if canvas {
+		c, err := ParseCanvas(raw)
+		if err != nil {
+			return err
+		}
+		d.References = cardRefs(c)
+	}
+	marked, cited := d.Fields[FieldStatus] == StatusHistorical, cites(d.References, id)
+	switch {
+	case id == prev.id && (!marked || !cited && (!canvas || prev.card || len(d.References) >= maxReferences)):
+		d.Fields = maps.Clone(d.Fields)
+		delete(d.Fields, FieldReplacedBy)
+	case id == prev.id && !cited:
+		d.References = append(slices.Clip(d.References), prev.ref)
+	case marked && !cited:
+		d.References = append(slices.Clip(d.References), RefInput{ObjectID: id})
 	}
 	return nil
 }
@@ -675,7 +772,7 @@ func (s *Service) ReadSection(ctx context.Context, actor Principal, projectRef, 
 
 const (
 	changeColumns = `SELECT o.id, o.type, r.revision, CASE WHEN r.action = 'update' AND r.removed THEN 'delete' ELSE r.action END, coalesce(r.undoes, 0), r.removed, ` + formatColumn + `, r.title, r.created_at, a.id, a.name, a.kind,
-		CASE WHEN o.type = 'skill' THEN coalesce(json_extract(r.fields, '$.description'), '') ELSE '' END, ` + closedColumn
+		CASE WHEN o.type = 'skill' THEN coalesce(json_extract(r.fields, '$.description'), '') ELSE '' END, ` + closedColumn + `, ` + historicalColumn
 	changeFrom = `
 	FROM objects o JOIN revisions r ON r.object_id = o.id JOIN principals a ON a.id = r.author_id `
 	changeSelect = changeColumns + changeFrom
@@ -835,7 +932,7 @@ func (s *Service) scanChanges(ctx context.Context, excerpts bool, query string, 
 		var c Change
 		var created, body, next string
 		dest := []any{&c.ObjectID, &c.Type, &c.Revision, &c.Action, &c.Undoes, &c.Removed, &c.Format, &c.Title, &created,
-			&c.Author.ID, &c.Author.Name, &c.Author.Kind, &c.Description, &c.Closed}
+			&c.Author.ID, &c.Author.Name, &c.Author.Kind, &c.Description, &c.Closed, &c.Historical}
 		if excerpts {
 			dest = append(dest, &body, &next, &c.CitedBy)
 		}

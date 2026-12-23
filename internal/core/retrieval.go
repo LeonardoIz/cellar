@@ -44,7 +44,7 @@ func reindex(ctx context.Context, tx *sql.Tx, objectID string) error {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO search_fts (rowid, title, body)
-		SELECT ?, r.title, r.body || coalesce(char(10) || (SELECT group_concat(value, char(10)) FROM json_each(r.fields) WHERE key NOT IN ('canvas', 'status')), '')
+		SELECT ?, r.title, r.body || coalesce(char(10) || (SELECT group_concat(value, char(10)) FROM json_each(r.fields) WHERE key NOT IN ('canvas', 'status', 'replaced_by')), '')
 		FROM objects o JOIN revisions r ON r.object_id = o.id AND r.revision = o.current_revision WHERE o.id = ?`, docID, objectID)
 	return err
 }
@@ -192,6 +192,8 @@ type SearchHit struct {
 	Snippet   string    `json:"snippet"`
 	Author    Author    `json:"author"`
 	CreatedAt time.Time `json:"created_at"`
+	// Historical marks a superseded entry.
+	Historical bool `json:"historical,omitempty"`
 }
 
 // SearchResult lists hits best first and the search modes that produced them.
@@ -280,7 +282,7 @@ func (s *Service) matchAny(ctx context.Context, actor Principal, projectID strin
 // shortcut: FTS5 matches across all projects before the project filter; partition the
 // index per project if one project's queries slow down because of the others.
 func (s *Service) match(ctx context.Context, q querier, actor Principal, projectID string, phrases []string, op string, limit int) ([]SearchHit, error) {
-	rows, err := q.QueryContext(ctx, `SELECT m.object_id, m.type, o.current_revision, r.title, r.body, r.created_at, a.id, a.name, a.kind
+	rows, err := q.QueryContext(ctx, `SELECT m.object_id, m.type, o.current_revision, r.title, r.body, r.created_at, a.id, a.name, a.kind, `+historicalColumn+`
 		FROM (SELECT d.object_id, d.type, bm25(search_fts, 4.0, 1.0) AS score
 			FROM search_fts JOIN search_docs d ON d.id = search_fts.rowid
 			WHERE search_fts MATCH ? AND d.project_id = ? AND (d.type <> 'note' OR ? = 'owner')
@@ -297,7 +299,7 @@ func (s *Service) match(ctx context.Context, q querier, actor Principal, project
 	for rows.Next() {
 		var h SearchHit
 		var body, created string
-		if err := rows.Scan(&h.ObjectID, &h.Type, &h.Revision, &h.Title, &body, &created, &h.Author.ID, &h.Author.Name, &h.Author.Kind); err != nil {
+		if err := rows.Scan(&h.ObjectID, &h.Type, &h.Revision, &h.Title, &body, &created, &h.Author.ID, &h.Author.Name, &h.Author.Kind, &h.Historical); err != nil {
 			return nil, err
 		}
 		if h.CreatedAt, err = parseTime(created); err != nil {
@@ -367,10 +369,11 @@ var contextGroups = []struct {
 	max int
 }{{TypeHandoff, 20}, {TypeDecision, 30}, {TypeFinding, 30}, {TypeDocument, 20}}
 
-// openDocs selects a project's current objects of one type, without finished handoffs.
+// openDocs selects a project's current objects of one type, without finished handoffs and
+// historical entries, the ones with a status.
 const openDocs = `search_docs d JOIN objects o ON o.id = d.object_id
 	JOIN revisions r ON r.object_id = o.id AND r.revision = o.current_revision
-	WHERE d.project_id = ? AND d.type = ? AND d.live = 1 AND NOT ` + closedColumn
+	WHERE d.project_id = ? AND d.type = ? AND d.live = 1 AND json_extract(r.fields, '$.status') IS NULL`
 
 // textCaps are the excerpt lengths in runes tried, longest first, until an item fits.
 var textCaps = []int{800, 240, 60, 0}
@@ -501,7 +504,7 @@ func (s *Service) context(ctx context.Context, actor Principal, projectRef, task
 			if err != nil {
 				return nil, err
 			}
-			if o.Removed || o.Type != g.typ || o.Fields[FieldStatus] == StatusDone {
+			if o.Removed || o.Type != g.typ || o.Fields[FieldStatus] != "" {
 				continue
 			}
 			item := ContextItem{ID: o.ID, Revision: o.Revision, Title: o.Title,

@@ -269,6 +269,7 @@ function Rows({ list, current, onSelect, deleter, tools }: { list: Change[]; cur
             <>
               {!deleter.selecting && <span className="row-tools">{tools?.(c)}{deleter.button(deletable(c), `doc-${c.object_id}`)}</span>}
               {c.closed && <span>Done</span>}
+              {c.historical && <span className="flag">Historical</span>}
               <span>{c.author.name}</span>
               <When at={c.created_at} />
             </>
@@ -679,6 +680,7 @@ function Search({ api, projectId, current, onSelect, refresh, query, active, can
                 tag={<TypeTag type={h.type} format={canvases.has(h.object_id) ? "canvas" : undefined} />}
                 meta={
                   <>
+                    {h.historical && <span className="flag">Historical</span>}
                     <span>{h.author.name}</span>
                     <When at={h.created_at} />
                   </>

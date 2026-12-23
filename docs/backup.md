@@ -54,6 +54,8 @@ docker run --rm --network none --user 1000:1000 --entrypoint /usr/bin/cellar \
 
 Entries of other projects that this one cites do not travel, and `export` says how many there are. Where the bundle is imported, those citations keep the title and the name of the project, but cannot be opened. 0.2.0 cannot import such a bundle.
 
+A bundle with an entry that is, or was, historical can only be imported by 0.4.0 or later.
+
 Private notes travel only with `-include-notes` on both sides. Clients of the source appear on the target as revoked clients, to keep the names of the authors. Artifact pages become private and get new addresses. Importing the same bundle again changes nothing, and a newer bundle adds its new revisions without touching what you edited.
 
 ## Import a Markdown file

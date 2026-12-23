@@ -58,7 +58,7 @@ The client sees six tools, however many operations Cellar has, so the catalog co
 | `citations.list` | List the entries of every project that cite an entry |
 | `objects.delete` | Move an entry to the trash (`full`) |
 | `findings.record`, `decisions.record`, `handoffs.record` | Record memory with pinned references, to entries of any project |
-| `memory.update` | Revise a finding, decision or handoff, or close a handoff with `closed` |
+| `memory.update` | Revise a finding, decision or handoff, close a handoff with `closed`, or mark the others `historical` |
 | `documents.create`, `documents.update` | Write shared Markdown documents |
 | `canvases.list`, `canvases.read`, `canvases.create`, `canvases.apply` | Read and edit shared canvases by element |
 | `artifacts.list`, `artifacts.get` | Read the details of artifacts |

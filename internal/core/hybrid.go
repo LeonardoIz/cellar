@@ -140,13 +140,13 @@ func freshSemantic(ctx context.Context, q querier, projectID string, hits []Sema
 		rh := rankedHit{Semantic: true, Ordinal: h.Ordinal}
 		rh.ObjectID, rh.Revision = h.ObjectID, h.Revision
 		var created string
-		err := q.QueryRowContext(ctx, `SELECT o.type, r.title, r.created_at, a.id, a.name, a.kind
+		err := q.QueryRowContext(ctx, `SELECT o.type, r.title, r.created_at, a.id, a.name, a.kind, `+historicalColumn+`
 			FROM objects o JOIN search_docs d ON d.object_id = o.id
 			JOIN revisions r ON r.object_id = o.id AND r.revision = o.current_revision
 			JOIN principals a ON a.id = r.author_id
 			WHERE o.id = ? AND o.project_id = ? AND o.current_revision = ? AND d.live = 1 AND o.type <> 'note'`,
 			h.ObjectID, projectID, h.Revision).Scan(&rh.Type, &rh.Title, &created,
-			&rh.Author.ID, &rh.Author.Name, &rh.Author.Kind)
+			&rh.Author.ID, &rh.Author.Name, &rh.Author.Kind, &rh.Historical)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue // stale revision, removed, a note or another project's object
 		}

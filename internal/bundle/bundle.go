@@ -33,15 +33,19 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/LeonardoIz/cellar/internal/blobs"
+	"github.com/LeonardoIz/cellar/internal/core"
 )
 
-// Format and Version identify the bundle layout in manifest.json. A bundle that cites
-// entries of other projects has VersionExternal and lists them in Manifest.External; any
-// other keeps Version, which builds before 0.3.0 can read.
+// Format and Version identify the bundle layout in manifest.json. A bundle with a
+// historical revision has VersionHistorical, which builds before 0.4.0 cannot read.
+// Otherwise one that cites entries of other projects has VersionExternal, and any other
+// keeps Version, which builds before 0.3.0 can read. Manifest.External lists what is cited
+// of other projects, in VersionExternal and VersionHistorical.
 const (
-	Format          = "cellar-project-bundle"
-	Version         = 1
-	VersionExternal = 2
+	Format            = "cellar-project-bundle"
+	Version           = 1
+	VersionExternal   = 2
+	VersionHistorical = 3
 )
 
 // Manifest is the content of manifest.json.
@@ -528,6 +532,9 @@ func (w *writer) writeRevisions(ctx context.Context, tx *sql.Tx, projectID strin
 		if r.Fields == nil {
 			r.Fields = map[string]string{}
 		}
+		if historical(r) {
+			m.Version = VersionHistorical
+		}
 		r.References = refs[revKey{id, r.Revision}]
 		if r.References == nil {
 			r.References = []Reference{}
@@ -550,6 +557,10 @@ func (w *writer) writeRevisions(ctx context.Context, tx *sql.Tx, projectID strin
 	}
 	return nil
 }
+
+// historical reports whether a revision needs VersionHistorical: replaced_by comes only
+// with this status.
+func historical(r Revision) bool { return r.Fields[core.FieldStatus] == core.StatusHistorical }
 
 func loadArtifacts(ctx context.Context, tx *sql.Tx, projectID string) ([]*Artifact, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT x.id, x.current_revision, x.created_at, c.id, c.name, c.kind,

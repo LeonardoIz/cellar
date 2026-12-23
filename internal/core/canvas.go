@@ -347,17 +347,38 @@ func cardRefs(c Canvas) []RefInput {
 	return refs
 }
 
-// setCanvas stores c in d with the body and references derived from it. A canvas
-// object accepts no other fields.
+// setCanvas stores c in d with the body and references derived from it. A canvas object
+// accepts no other fields than those that mark it historical. The reference of d to its
+// replacement stays, after those of the cards, when no card cites it.
 func setCanvas(d *Draft, c Canvas) error {
 	raw, err := canonicalCanvas(c)
 	if err != nil {
 		return err
 	}
-	d.Fields = map[string]string{FieldCanvas: raw}
-	d.Body = c.plainText()
-	d.References = cardRefs(c)
+	refs := cardRefs(c)
+	if id := d.Fields[FieldReplacedBy]; id != "" && !cites(refs, id) {
+		if i := slices.IndexFunc(d.References, func(r RefInput) bool { return r.ObjectID == id }); i >= 0 {
+			refs = append(refs, d.References[i])
+		}
+	}
+	fields := map[string]string{FieldCanvas: raw}
+	for _, k := range []string{FieldStatus, FieldReplacedBy} {
+		if v, ok := d.Fields[k]; ok {
+			fields[k] = v
+		}
+	}
+	d.Fields, d.Body, d.References = fields, c.plainText(), refs
 	return nil
+}
+
+// otherFields reports whether a canvas draft holds a field a canvas does not accept.
+func otherFields(fields map[string]string) bool {
+	for k := range fields {
+		if k != FieldCanvas && k != FieldStatus && k != FieldReplacedBy {
+			return true
+		}
+	}
+	return false
 }
 
 func (c Canvas) plainText() string {
@@ -380,7 +401,7 @@ func prepareCanvas(d *Draft) error {
 	if d.Type != TypeDocument && d.Type != TypeNote {
 		return fmt.Errorf("%w: only documents and notes can be canvases", ErrInvalid)
 	}
-	if len(d.Fields) != 1 {
+	if otherFields(d.Fields) {
 		return fmt.Errorf("%w: a canvas accepts no other fields", ErrInvalid)
 	}
 	c, err := ParseCanvas(raw)
@@ -391,19 +412,24 @@ func prepareCanvas(d *Draft) error {
 }
 
 // validCanvasDraft checks a stored or prepared canvas draft: a valid canvas, no other
-// field, and exactly the references its cards make.
+// field, and exactly the references its cards make, then the one to its replacement if no
+// card cites it.
 func validCanvasDraft(d Draft) error {
 	c, err := ParseCanvas(d.Fields[FieldCanvas])
 	if err != nil {
 		return err
 	}
-	if len(d.Fields) != 1 {
+	if otherFields(d.Fields) {
 		return fmt.Errorf("%w: a canvas accepts no other fields", ErrInvalid)
 	}
 	if d.Body != c.plainText() {
 		return fmt.Errorf("%w: canvas body must match its element text", ErrInvalid)
 	}
-	if !slices.Equal(cardRefs(c), d.References) {
+	cards, refs := cardRefs(c), d.References
+	if id, n := d.Fields[FieldReplacedBy], len(refs); n > 0 && refs[n-1].ObjectID == id && !cites(cards, id) {
+		refs = refs[:n-1]
+	}
+	if !slices.Equal(cards, refs) {
 		return fmt.Errorf("%w: a canvas's references must be the ones its cards make", ErrInvalid)
 	}
 	return nil
@@ -462,6 +488,7 @@ func resolveDraft(ctx context.Context, tx *sql.Tx, actor Principal, projectID, o
 			}
 		}
 	}
+	d.References = refs // pinned, for the reference to a replacement
 	if err := setCanvas(d, c); err != nil {
 		return nil, err
 	}
@@ -477,11 +504,11 @@ func hasImage(ctx context.Context, tx *sql.Tx, objectID, artifactID string, revi
 	return ok, err
 }
 
-// textFields returns fields without the canvas and the status, for indexing and context.
+// textFields returns fields without the canvas and the marks, for indexing and context.
 func textFields(fields map[string]string) map[string]string {
 	out := make(map[string]string, len(fields))
 	for k, v := range fields {
-		if k != FieldCanvas && k != FieldStatus {
+		if k != FieldCanvas && k != FieldStatus && k != FieldReplacedBy {
 			out[k] = v
 		}
 	}
@@ -510,7 +537,7 @@ func canvasObject(o Object, err error) (CanvasObject, error) {
 	if err := json.Unmarshal([]byte(raw), &c); err != nil {
 		return CanvasObject{}, err
 	}
-	o.Fields = textFields(o.Fields)
+	delete(o.Fields, FieldCanvas)
 	return CanvasObject{Object: o, Canvas: c}, nil
 }
 
@@ -572,11 +599,19 @@ func (s *Service) ApplyCanvas(ctx context.Context, actor Principal, projectRef, 
 		if err := c.validate(); err != nil {
 			return "", 0, err
 		}
-		d := Draft{Type: h.typ, Title: title}
+		delete(f, FieldCanvas)
+		d := Draft{Type: h.typ, Title: title, Fields: f} // setCanvas keeps the marks
 		if ch.Title != "" {
 			d.Title = ch.Title
 		}
 		if err := setCanvas(&d, c); err != nil {
+			return "", 0, err
+		}
+		prev, err := loadReplacement(ctx, tx, objectID, h.current)
+		if err != nil {
+			return "", 0, err
+		}
+		if err := settleReplacement(&d, objectID, prev); err != nil {
 			return "", 0, err
 		}
 		if err := validDraft(d); err != nil {
