@@ -1090,6 +1090,8 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
                     artifactId={artifact}
                     revision={view.artifactRev ?? 0}
                     refresh={artifactsRefresh}
+                    entriesRefresh={refresh}
+                    onOpenEntry={(c) => select({ objectId: c.object_id, revision: c.revision, section: sectionOf(c.type) })}
                     onRevision={(n) => openArtifact(artifact, n)}
                     onUploaded={artifactsChanged}
                     onDeleted={(x) => {

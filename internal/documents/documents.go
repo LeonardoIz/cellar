@@ -95,27 +95,29 @@ type applyIn struct {
 }
 
 type createDocIn struct {
-	Project        string          `json:"project" jsonschema:"project slug or ID"`
-	Title          string          `json:"title" jsonschema:"1 to 200 characters"`
-	Body           string          `json:"body,omitempty" jsonschema:"Markdown, at most 256 KiB"`
-	References     []core.RefInput `json:"references,omitempty" jsonschema:"evidence, of this project or another: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50"`
-	IdempotencyKey string          `json:"idempotency_key,omitempty" jsonschema:"retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters"`
+	Project        string                  `json:"project" jsonschema:"project slug or ID"`
+	Title          string                  `json:"title" jsonschema:"1 to 200 characters"`
+	Body           string                  `json:"body,omitempty" jsonschema:"Markdown, at most 256 KiB"`
+	References     []core.RefInput         `json:"references,omitempty" jsonschema:"evidence, of this project or another: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50"`
+	Artifacts      []core.ArtifactRefInput `json:"artifacts,omitempty" jsonschema:"files of this project to cite: artifact_id and revision (0 or absent pins the current one); at most 50"`
+	IdempotencyKey string                  `json:"idempotency_key,omitempty" jsonschema:"retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters"`
 }
 
 // updateIn replaces only the attributes it sets; the rest are kept from expected_revision.
 type updateIn struct {
-	Project          string           `json:"project" jsonschema:"project slug or ID"`
-	ObjectID         string           `json:"object_id" jsonschema:"object ID"`
-	ExpectedRevision int              `json:"expected_revision" jsonschema:"the current revision you read; a stale value fails with conflict and the current_revision"`
-	Title            *string          `json:"title,omitempty" jsonschema:"new title (a handoff's objective); absent keeps it"`
-	Body             *string          `json:"body,omitempty" jsonschema:"new Markdown body; absent keeps it"`
-	References       *[]core.RefInput `json:"references,omitempty" jsonschema:"replaces every reference; absent keeps them pinned as they are"`
-	NextAction       *string          `json:"next_action,omitempty" jsonschema:"handoffs only: new next action; absent keeps it"`
-	Progress         *string          `json:"progress,omitempty" jsonschema:"handoffs only: new progress; absent keeps it, empty clears it"`
-	Closed           *bool            `json:"closed,omitempty" jsonschema:"handoffs only: true once its work is done, so context leaves it out; false opens it again; absent keeps it"`
-	Historical       *bool            `json:"historical,omitempty" jsonschema:"documents, findings and decisions: true once superseded, so context leaves it out; false makes it current again; absent keeps it"`
-	ReplacedBy       *string          `json:"replaced_by,omitempty" jsonschema:"only with historical: ID of the entry that replaces this one, cited if it is not already; empty clears it; absent keeps it"`
-	IdempotencyKey   string           `json:"idempotency_key,omitempty" jsonschema:"retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters"`
+	Project          string                   `json:"project" jsonschema:"project slug or ID"`
+	ObjectID         string                   `json:"object_id" jsonschema:"object ID"`
+	ExpectedRevision int                      `json:"expected_revision" jsonschema:"the current revision you read; a stale value fails with conflict and the current_revision"`
+	Title            *string                  `json:"title,omitempty" jsonschema:"new title (a handoff's objective); absent keeps it"`
+	Body             *string                  `json:"body,omitempty" jsonschema:"new Markdown body; absent keeps it"`
+	References       *[]core.RefInput         `json:"references,omitempty" jsonschema:"replaces every reference; absent keeps them pinned as they are"`
+	Artifacts        *[]core.ArtifactRefInput `json:"artifacts,omitempty" jsonschema:"replaces every cited artifact of this project (artifact_id, revision); absent keeps them"`
+	NextAction       *string                  `json:"next_action,omitempty" jsonschema:"handoffs only: new next action; absent keeps it"`
+	Progress         *string                  `json:"progress,omitempty" jsonschema:"handoffs only: new progress; absent keeps it, empty clears it"`
+	Closed           *bool                    `json:"closed,omitempty" jsonschema:"handoffs only: true once its work is done, so context leaves it out; false opens it again; absent keeps it"`
+	Historical       *bool                    `json:"historical,omitempty" jsonschema:"documents, findings and decisions: true once superseded, so context leaves it out; false makes it current again; absent keeps it"`
+	ReplacedBy       *string                  `json:"replaced_by,omitempty" jsonschema:"only with historical: ID of the entry that replaces this one, cited if it is not already; empty clears it; absent keeps it"`
+	IdempotencyKey   string                   `json:"idempotency_key,omitempty" jsonschema:"retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters"`
 }
 
 // writeOut is the compact result of every write: enough to chain the next edit.
@@ -174,7 +176,7 @@ func Operations(svc *core.Service) []registry.Operation {
 		registry.New(op("documents.create", "Create a shared Markdown document citing pinned references. Returns {object_id, revision}.", true, writeLimit),
 			func(ctx context.Context, p core.Principal, in createDocIn) (writeOut, error) {
 				return compact(svc.CreateObject(ctx, p, in.Project, in.IdempotencyKey,
-					core.Draft{Type: core.TypeDocument, Title: in.Title, Body: in.Body, References: in.References}))
+					core.Draft{Type: core.TypeDocument, Title: in.Title, Body: in.Body, References: in.References, Artifacts: in.Artifacts}))
 			}),
 		registry.New(op("documents.update", "Revise a shared Markdown document at expected_revision; attributes left out are kept. historical marks it superseded, canvases too. Canvas content changes through canvases.apply.", true, writeLimit),
 			func(ctx context.Context, p core.Principal, in updateIn) (writeOut, error) {
@@ -224,6 +226,21 @@ func Citations(ctx context.Context, svc *core.Service, p core.Principal, project
 	return list[:limit], list[limit-1].ObjectID, err
 }
 
+// ArtifactCitations is Citations for an artifact.
+func ArtifactCitations(ctx context.Context, svc *core.Service, p core.Principal, project, artifactID, after string, limit int) ([]core.Citation, string, error) {
+	if limit == 0 {
+		limit = defaultPage
+	}
+	if limit < 1 || limit > maxPage {
+		return nil, "", fmt.Errorf("%w: limit must be 1 to %d", core.ErrInvalid, maxPage)
+	}
+	list, err := svc.ArtifactCitations(ctx, p, project, artifactID, after, limit+1)
+	if len(list) <= limit {
+		return list, "", err
+	}
+	return list[:limit], list[limit-1].ObjectID, err
+}
+
 // OutdatedCitations is Citations for a project's outdated citations; the cursor names a reference.
 func OutdatedCitations(ctx context.Context, svc *core.Service, p core.Principal, project, after string, limit int) ([]core.OutdatedCitation, string, error) {
 	if limit == 0 {
@@ -261,7 +278,7 @@ func update(ctx context.Context, svc *core.Service, p core.Principal, in updateI
 	}
 	mark := in.Historical != nil || in.ReplacedBy != nil
 	// A canvas is only marked here.
-	markOnly := mark && in.Title == nil && in.Body == nil && in.References == nil
+	markOnly := mark && in.Title == nil && in.Body == nil && in.References == nil && in.Artifacts == nil
 	if !slices.Contains(types, cur.Type) || cur.Format != core.FormatMarkdown && !markOnly {
 		return core.Object{}, fmt.Errorf("%w: this operation revises a Markdown %v, not a %s %s", core.ErrInvalid, types, cur.Format, cur.Type)
 	}
@@ -275,6 +292,9 @@ func update(ctx context.Context, svc *core.Service, p core.Principal, in updateI
 	for _, r := range cur.References {
 		d.References = append(d.References, core.RefInput{ObjectID: r.ObjectID, Revision: r.CitedRevision, Section: r.Section})
 	}
+	for _, a := range cur.Artifacts {
+		d.Artifacts = append(d.Artifacts, core.ArtifactRefInput{ArtifactID: a.ArtifactID, Revision: a.CitedRevision})
+	}
 	set := func(dst *string, v *string) {
 		if v != nil {
 			*dst = *v
@@ -284,6 +304,9 @@ func update(ctx context.Context, svc *core.Service, p core.Principal, in updateI
 	set(&d.Body, in.Body)
 	if in.References != nil {
 		d.References = *in.References
+	}
+	if in.Artifacts != nil {
+		d.Artifacts = *in.Artifacts
 	}
 	if mark {
 		if err := setMark(&d, in.Historical, in.ReplacedBy, cur.Format); err != nil {

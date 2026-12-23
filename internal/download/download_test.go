@@ -40,7 +40,7 @@ func TestWrite(t *testing.T) {
 	must(svc.CreateObject(ctx, owner, "tides", "", core.Draft{Type: core.TypeDocument, Title: "plan- a-b"}))
 	must(svc.CreateObject(ctx, owner, "tides", "", core.Draft{Type: core.TypeNote, Title: "Mine", Body: "secret"}))
 	must(svc.CreateObject(ctx, owner, "tides", "", core.Draft{Type: core.TypeHandoff, Title: "Resume", Fields: map[string]string{"next_action": "Read \"it\"\nall"},
-		References: []core.RefInput{{ObjectID: doc.ID}}}))
+		References: []core.RefInput{{ObjectID: doc.ID}}, Artifacts: []core.ArtifactRefInput{{ArtifactID: img.ID}}}))
 	gone := must(svc.CreateObject(ctx, owner, "tides", "", core.Draft{Type: core.TypeFinding, Title: "Gone"}))
 	must(svc.CreateProject(ctx, owner, "atlas", "Atlas"))
 	must(svc.CreateObject(ctx, owner, "atlas", "", core.Draft{Type: core.TypeFinding, Title: "Abroad", Fields: map[string]string{core.FieldStatus: core.StatusHistorical},
@@ -75,6 +75,9 @@ func TestWrite(t *testing.T) {
 	}
 	if s := files["projects/tides/handoffs/Resume.md"]; !strings.Contains(s, "next_action: \"Read \\\"it\\\"\\nall\"\n") || !strings.Contains(s, "  - \"projects/tides/notes/Plan- A-B.md (r1)\"\n") {
 		t.Errorf("handoff:\n%s", s)
+	}
+	if s := files["projects/tides/handoffs/Resume.md"]; !strings.Contains(s, "artifacts:\n  - \"projects/tides/artifacts/tide chart.png (r1)\"\n") {
+		t.Errorf("cited artifact:\n%s", s)
 	}
 	if s := files["projects/atlas/findings/Abroad.md"]; !strings.Contains(s, "  - \"projects/tides/notes/Plan- A-B.md (r1)\"\n  - \"Tides: Gone (deleted) (r1)\"\n") {
 		t.Errorf("finding of another project:\n%s", s)

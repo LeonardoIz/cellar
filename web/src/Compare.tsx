@@ -84,15 +84,17 @@ function Marked({ segments, kind }: { segments: Segment[]; kind: "del" | "ins" }
   );
 }
 
+type Cited = Pick<Reference, "object_id" | "title" | "cited_revision" | "section" | "project">;
+
 // Titles are not unique. Disambiguate only when two distinct sources share a title.
-export function referenceDiff(a: Reference[] | null, b: Reference[] | null) {
+export function referenceDiff(a: Cited[] | null, b: Cited[] | null) {
   const ids = new Map<string, string>();
   const ambiguous = new Set<string>();
   for (const r of [...(a ?? []), ...(b ?? [])]) {
     if (ids.has(r.title) && ids.get(r.title) !== r.object_id) ambiguous.add(r.title);
     ids.set(r.title, r.object_id);
   }
-  const lines = (refs: Reference[] | null) => (refs ?? []).map((r) => {
+  const lines = (refs: Cited[] | null) => (refs ?? []).map((r) => {
     const id = ambiguous.has(r.title) ? ` (${r.object_id})` : "";
     return `${r.project ? `${r.project}: ` : ""}${r.title}${id} r${r.cited_revision}${r.section ? ` § ${r.section}` : ""}\n`;
   }).join("");
@@ -131,6 +133,8 @@ function Panes({ a, b }: { a: CellarObject; b: CellarObject }) {
   for (const k of keys) rows.push({ label: FIELD[k] ?? k, d: diff(value(a, k), value(b, k)) });
   rows.push({ label: a.format === "canvas" ? "Canvas text" : "Body", d: diff(a.body, b.body) });
   rows.push({ label: "References", d: referenceDiff(a.references, b.references) });
+  const files = (x: CellarObject) => (x.artifacts ?? []).map((f) => ({ object_id: f.artifact_id, title: f.filename, cited_revision: f.cited_revision }));
+  if (a.artifacts || b.artifacts) rows.push({ label: "Artifacts", d: referenceDiff(files(a), files(b)) });
   return (
     <div className="diff">
       {[a, b].map((x, side) => (

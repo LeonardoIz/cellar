@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, o, p, type Api, type CanvasObject, type CellarObject, type OutdatedCitation } from "./api";
 import { Compare } from "./Compare";
 import type { Selection } from "./Detail";
+import { pinnedArtifacts } from "./References";
 import { Loaded, message, TypeTag, useLoad, useRefresh } from "./ui";
 
 const PAGE = 50;
@@ -35,7 +36,7 @@ async function pin(api: Api, projectId: string, { object_id, format, revision, t
     for (const at of ["", ...(t.project_slug ? [`${t.project_slug}:`] : [])]) body = body.split(`[[${at}${old}]]`).join(`[[${at}${t.title}]]`);
   return api<CellarObject>(`${path}/revisions`, {
     method: "POST",
-    body: { expected_revision: revision, title: x.title, body, fields: x.fields ?? {}, references: refs.filter((r, i) => i === first || !isPinned(r)) },
+    body: { expected_revision: revision, title: x.title, body, fields: x.fields ?? {}, references: refs.filter((r, i) => i === first || !isPinned(r)), ...pinnedArtifacts(x.artifacts) },
     headers,
   });
 }

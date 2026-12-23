@@ -48,6 +48,18 @@ export type Reference = {
   removed: boolean;
   purged?: boolean; // deleted for good: only the title is left
 } & Foreign;
+// An artifact of the same project that a revision cites. filename is that of the cited revision; a purged one, deleted
+// for good or not imported, has nothing else left.
+export type ArtifactReference = {
+  artifact_id: string;
+  filename: string;
+  media_type: string;
+  cited_revision: number;
+  current_revision: number;
+  outdated: boolean;
+  removed: boolean;
+  purged?: boolean;
+};
 // The project at the other end of a reference, absent when it is the same one. A project deleted for good has no slug.
 export type Foreign = { project_id?: string; project?: string; project_slug?: string };
 // GET /objects/{id}/citations: an entry whose current revision cites this one.
@@ -72,6 +84,7 @@ export type CellarObject = {
   body: string; // for a canvas, plain text derived from its elements
   fields: Record<string, string> | null; // a canvas keeps its JSON in fields.canvas: never shown or edited here
   references: Reference[] | null;
+  artifacts?: ArtifactReference[];
   cited_by?: number;
   author: Author;
   created_at: string;

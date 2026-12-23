@@ -354,6 +354,8 @@ type ContextItem struct {
 	Author        string            `json:"author"`
 	CreatedAt     time.Time         `json:"created_at"`
 	References    []Reference       `json:"references,omitempty"`
+	// Artifacts are the artifacts the revision cites.
+	Artifacts []ArtifactReference `json:"artifacts,omitempty"`
 }
 
 // ContextPointer names an object left out for lack of budget, for a follow-up read.
@@ -508,7 +510,7 @@ func (s *Service) context(ctx context.Context, actor Principal, projectRef, task
 				continue
 			}
 			item := ContextItem{ID: o.ID, Revision: o.Revision, Title: o.Title,
-				Author: o.Author.Name, CreatedAt: o.CreatedAt, References: o.References}
+				Author: o.Author.Name, CreatedAt: o.CreatedAt, References: o.References, Artifacts: o.Artifacts}
 			text := o.Body
 			h := byID[id]
 			if h != nil && g.typ == TypeDocument {

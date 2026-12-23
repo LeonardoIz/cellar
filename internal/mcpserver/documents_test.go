@@ -353,6 +353,30 @@ func TestCanvasRelay(t *testing.T) {
 	}
 	fails(t, b, "execute", exec("citations.outdated", map[string]any{"project": pj, "limit": 201}), "invalid:")
 
+	// An artifact is cited by the operations that take references, kept when left out, and lists who cites it.
+	file := must(e.arts.Create(ctx, e.owner, pj, "", core.ArtifactInput{Filename: "flow.csv"}, strings.NewReader("1")))
+	cite := []map[string]any{{"artifact_id": file.ID}}
+	var backed core.Object
+	ok(t, b, "execute", exec("findings.record", map[string]any{"project": pj, "title": "Flow", "artifacts": cite}), &backed)
+	ok(t, b, "execute", exec("memory.update", map[string]any{"project": pj, "object_id": backed.ID, "expected_revision": 1, "body": "x"}), nil)
+	var readBack core.Object
+	ok(t, b, "read", map[string]any{"project": pj, "object_id": backed.ID}, &readBack)
+	if len(readBack.Artifacts) != 1 || readBack.Artifacts[0].Filename != "flow.csv" || readBack.Artifacts[0].CitedRevision != 1 {
+		t.Fatalf("artifacts %+v", readBack.Artifacts)
+	}
+	var by struct{ Citations []core.Citation }
+	ok(t, b, "execute", exec("citations.list", map[string]any{"project": pj, "artifact_id": file.ID}), &by)
+	if len(by.Citations) != 1 || by.Citations[0].ObjectID != backed.ID {
+		t.Fatalf("cited by %+v", by)
+	}
+	for _, args := range []map[string]any{{"project": pj}, {"project": pj, "artifact_id": file.ID, "object_id": backed.ID}} {
+		fails(t, b, "execute", exec("citations.list", args), "invalid:")
+	}
+	ok(t, b, "execute", exec("memory.update", map[string]any{"project": pj, "object_id": backed.ID, "expected_revision": 2, "artifacts": []map[string]any{}}), nil)
+	if got := must(e.svc.GetObject(ctx, e.owner, pj, backed.ID, 0)); got.Artifacts != nil {
+		t.Fatalf("cleared %+v", got.Artifacts)
+	}
+
 	var objects struct {
 		Objects   []core.Change
 		NextAfter string `json:"next_after"`

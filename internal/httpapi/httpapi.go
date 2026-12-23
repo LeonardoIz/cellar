@@ -125,6 +125,7 @@ func Handler(svc *core.Service, arts *core.Artifacts, grants *delivery.Delivery,
 	mux.HandleFunc("GET /api/v1/projects/{project}/artifacts/{artifact}", a.auth(a.getArtifact))
 	mux.HandleFunc("DELETE /api/v1/projects/{project}/artifacts/{artifact}", a.auth(a.deleteArtifact))
 	mux.HandleFunc("GET /api/v1/projects/{project}/artifacts/{artifact}/revisions", a.auth(a.listArtifactRevisions))
+	mux.HandleFunc("GET /api/v1/projects/{project}/artifacts/{artifact}/citations", a.auth(a.listArtifactCitations))
 	mux.HandleFunc("POST /api/v1/projects/{project}/artifacts/{artifact}/revisions", a.auth(a.updateArtifact))
 	mux.HandleFunc("GET /api/v1/projects/{project}/artifacts/{artifact}/content", a.auth(a.artifactContent))
 	mux.HandleFunc("POST /api/v1/projects/{project}/artifacts/{artifact}/grants", a.auth(a.issueGrant))
@@ -555,6 +556,16 @@ func (a *api) getObject(w http.ResponseWriter, r *http.Request, p core.Principal
 }
 
 func (a *api) listCitations(w http.ResponseWriter, r *http.Request, p core.Principal) {
+	a.citations(w, r, p, r.PathValue("object"), a.svc.Citations)
+}
+
+func (a *api) listArtifactCitations(w http.ResponseWriter, r *http.Request, p core.Principal) {
+	a.citations(w, r, p, r.PathValue("artifact"), a.svc.ArtifactCitations)
+}
+
+// citations answers with one page of what list finds citing id.
+func (a *api) citations(w http.ResponseWriter, r *http.Request, p core.Principal, id string,
+	find func(context.Context, core.Principal, string, string, string, int) ([]core.Citation, error)) {
 	q, limit := r.URL.Query(), 100
 	if q.Has("limit") {
 		var ok bool
@@ -562,7 +573,7 @@ func (a *api) listCitations(w http.ResponseWriter, r *http.Request, p core.Princ
 			return
 		}
 	}
-	list, err := a.svc.Citations(r.Context(), p, r.PathValue("project"), r.PathValue("object"), q.Get("after"), limit+1)
+	list, err := find(r.Context(), p, r.PathValue("project"), id, q.Get("after"), limit+1)
 	out := map[string]any{"citations": list}
 	if len(list) > limit { // one more tells whether another page exists
 		out["citations"], out["next_after"] = list[:limit], list[limit-1].ObjectID

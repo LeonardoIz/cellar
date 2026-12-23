@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiError, p, type Api, type Artifact } from "./api";
+import { ApiError, p, type Api, type Artifact, type Citation } from "./api";
 import { PageActions, Sharing, usePage, VISIBILITY } from "./ArtifactPage";
-import { Download, fileSize, Preview, TemporaryLinks, Uploader } from "./artifacts";
+import { art, Download, fileSize, Preview, TemporaryLinks, Uploader } from "./artifacts";
+import { CitedBy } from "./Detail";
 import { dateTimeFormat, Loaded, message, useLoad, useRefresh } from "./ui";
 
 // One artifact: a revision chosen from its history (0 follows the current one), its safe preview, downloads and
 // temporary links on demand, and uploads of a new revision against the revision last seen.
-export function ArtifactDetail({ api, projectId, artifactId, revision, refresh, onRevision, onUploaded, onDeleted }: {
+export function ArtifactDetail({ api, projectId, artifactId, revision, refresh, entriesRefresh, onRevision, onUploaded, onDeleted, onOpenEntry }: {
   api: Api;
   projectId: string;
   artifactId: string;
   revision: number;
   refresh: number;
+  entriesRefresh: number; // changes when entries of this project did: what cites the artifact may differ
+  onOpenEntry: (c: Citation) => void;
   onRevision: (n: number) => void;
   onUploaded: (x: Artifact) => void;
   onDeleted: (x: Artifact) => void;
@@ -96,6 +99,7 @@ export function ArtifactDetail({ api, projectId, artifactId, revision, refresh, 
                 ))}
               </ol>
             </section>
+            <CitedBy api={api} path={art(projectId, artifactId, "/citations")} refresh={entriesRefresh} onOpen={onOpenEntry} />
             <Delete api={api} projectId={projectId} a={latest} onDeleted={() => onDeleted(latest)} />
           </div>
         );

@@ -575,6 +575,15 @@ func TestOpenAPIConformance(t *testing.T) {
 	e.expect(403, "GET", p+"/history/artifacts", client, nil)
 	e.expect(200, "GET", artPath+"/content?revision=1", owner, nil)
 	e.expect(403, "GET", artPath+"/content", client, nil)
+	cite := []map[string]any{{"artifact_id": art["id"], "revision": 1}}
+	cited := e.expect(201, "POST", objs, client, map[string]any{"type": "finding", "title": "From the table", "artifacts": cite}).body["id"].(string)
+	e.expect(200, "GET", objs+"/"+cited, client, nil)
+	e.expect(201, "POST", objs+"/"+cited+"/revisions", client, map[string]any{"expected_revision": 1, "title": "From the table", "artifacts": cite})
+	e.expect(200, "GET", artPath+"/citations?limit=1", client, nil)
+	e.expect(400, "GET", artPath+"/citations?limit=0", client, nil)
+	e.expect(404, "GET", p+"/artifacts/missing/citations", client, nil)
+	e.expect(200, "GET", p+"/context", client, nil)
+
 	spare := e.wantUpload(201, p+"/artifacts?filename=spare.txt", client, strings.NewReader("x"))
 	e.expect(403, "DELETE", p+"/artifacts/"+spare["id"].(string), client, nil)
 	e.expect(204, "DELETE", p+"/artifacts/"+spare["id"].(string), owner, nil)

@@ -27,6 +27,7 @@ Notes are GitHub-flavoured Markdown, with tables, task lists, alerts, footnotes,
 - Type `[[` to link another entry of the project, as in `[[Title]]`. The link pins the current revision of that entry as a reference. For an entry of another project, write its slug first: `[[harbor-survey:Title]]`.
 - **Attach files**, paste or drop to add images, audio or video. They become [artifacts](artifacts.md) that every client can read, also when the note is private, so Cellar asks first.
 - A reference pins one revision of an entry, and optionally one section. When the entry changes later, the reference says that it is outdated and shows both versions. It can point at any project of the same Cellar. Only private notes can cite private notes.
+- An entry can also cite artifacts of its project, such as the data behind a finding. Under **References**, choose **Artifact** and pin one revision. The entry says when a newer one exists, and still shows the filename after the artifact is deleted. The artifact lists what cites it under **Cited by**. A canvas shows artifacts as images instead.
 - **Cited by**, under an entry, lists the entries of every project that cite it now.
 - **Outdated citations**, in a project, lists what cites an older revision. **Cite r…** saves the citing entry with that one reference moved to the current revision. Historical entries and finished handoffs are not listed.
 

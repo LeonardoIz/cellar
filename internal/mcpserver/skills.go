@@ -187,6 +187,9 @@ func skillOperations(svc *core.Service) []registry.Operation {
 				for _, r := range cur.References {
 					d.References = append(d.References, core.RefInput{ObjectID: r.ObjectID, Revision: r.CitedRevision, Section: r.Section})
 				}
+				for _, a := range cur.Artifacts {
+					d.Artifacts = append(d.Artifacts, core.ArtifactRefInput{ArtifactID: a.ArtifactID, Revision: a.CitedRevision})
+				}
 				return project(svc.UpdateObject(ctx, p, in.Project, in.ID, in.IdempotencyKey, in.ExpectedRevision, d))
 			}),
 	}

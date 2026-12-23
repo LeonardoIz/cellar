@@ -1,11 +1,17 @@
-import { useEffect, useRef, useState } from "react";
-import { o, p, type Api, type CellarObject, type Change, type Foreign, type Project, type Reference, type Section } from "./api";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { o, p, type Api, type Artifact, type ArtifactReference, type CellarObject, type Change, type Foreign, type Project, type Reference, type Section } from "./api";
 import { Loaded, NOUN, TypeTag, useLoad, WhenToUse } from "./ui";
 
 export const MAX_REFERENCES = 50;
 export const MAX_SECTION_BYTES = 200; // the API limit on a reference's section, in UTF-8 bytes
 const tooLong = (h: string) => new TextEncoder().encode(h).length > MAX_SECTION_BYTES;
 export const refKey = (r: Pick<Reference, "object_id" | "cited_revision" | "section">) => `${r.object_id}:${r.cited_revision}:${r.section ?? ""}`;
+
+const artifactKey = (a: Pick<ArtifactReference, "artifact_id" | "cited_revision">) => `${a.artifact_id}:${a.cited_revision}`;
+
+// The artifacts of a write. A revision cites only what it sends, so every write of an entry sends them along.
+export const pinnedArtifacts = (list: ArtifactReference[] | undefined) =>
+  list?.length ? { artifacts: list.map((a) => ({ artifact_id: a.artifact_id, revision: a.cited_revision })) } : {};
 
 // Mirrors section() in internal/core/objects.go: ATX headings outside code fences, first match wins.
 export function sections(body: string): string[] {
@@ -63,21 +69,32 @@ export function ProjectSelect({ api, id, value, onChange, disabled }: { api: Api
   );
 }
 
-type Props = { api: Api; projectId: string; sourceType: string; refs: Reference[]; onChange: (refs: Reference[]) => void; disabled: boolean };
+type Props = {
+  api: Api;
+  projectId: string;
+  sourceType: string;
+  refs: Reference[];
+  onChange: (refs: Reference[]) => void;
+  artifacts: ArtifactReference[];
+  onArtifacts: (artifacts: ArtifactReference[]) => void;
+  disabled: boolean;
+};
 
-// Lists the draft's pinned references and adds new ones. Only notes may cite notes, as the API requires.
-export function ReferencePicker({ api, projectId, sourceType, refs, onChange, disabled }: Props) {
+// Lists the draft's pinned references and artifacts and adds new ones. Only notes may cite notes, as the API requires.
+export function ReferencePicker({ api, projectId, sourceType, refs, onChange, artifacts, onArtifacts, disabled }: Props) {
   const [adding, setAdding] = useState(false);
-  const [open, setOpen] = useState(refs.length > 0); // folded until there is something to show or the owner opens it
+  const pinned = refs.length + artifacts.length;
+  const [open, setOpen] = useState(pinned > 0); // folded until there is something to show or the owner opens it
   const full = refs.length >= MAX_REFERENCES;
+  const filesFull = artifacts.length >= MAX_REFERENCES;
   return (
     <details className="panel ref-picker" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
         <span>References</span>
-        <small>{refs.length ? `${refs.length} pinned` : "None pinned"}</small>
+        <small>{pinned ? `${pinned} pinned` : "None pinned"}</small>
       </summary>
       <section aria-label="Pinned references">
-        {refs.length ? (
+        {pinned ? (
           <ul className="refs">
             {refs.map((r) => (
               <li key={refKey(r)} className="ref">
@@ -103,23 +120,63 @@ export function ReferencePicker({ api, projectId, sourceType, refs, onChange, di
                 </p>
               </li>
             ))}
+            {artifacts.map((a) => (
+              <li key={artifactKey(a)} className="ref">
+                <div className="ref-head">
+                  <span className="tag">Artifact</span>
+                  <span className="ref-title">{a.filename}</span>
+                </div>
+                <p className="ref-meta">
+                  <span>Cited r{a.cited_revision}</span>
+                  {a.outdated && !a.removed && <span className="flag">Newer revision exists</span>}
+                  {a.removed && <span className="flag">{a.purged ? "Not available" : "In the trash"}</span>}
+                  <button
+                    type="button"
+                    className="link"
+                    disabled={disabled}
+                    aria-label={`Remove artifact ${a.filename} r${a.cited_revision}`}
+                    onClick={() => onArtifacts(artifacts.filter((x) => artifactKey(x) !== artifactKey(a)))}
+                  >
+                    Remove
+                  </button>
+                </p>
+              </li>
+            ))}
           </ul>
         ) : (
           <p className="hint">No references. Pin the exact revision, and optionally the section, that supports this {NOUN[sourceType]}.</p>
         )}
         {full && <p className="hint">At most {MAX_REFERENCES} references.</p>}
+        {filesFull && <p className="hint">At most {MAX_REFERENCES} artifacts.</p>}
         {adding ? (
-          <AddReference
-            api={api}
-            projectId={projectId}
-            sourceType={sourceType}
-            taken={new Set(refs.map(refKey))}
-            disabled={disabled}
-            onPin={(r) => (onChange([...refs, r]), setAdding(false))}
+          <Add
+            entries={!full}
+            files={!filesFull}
             onCancel={() => setAdding(false)}
+            entry={
+              <AddReference
+                api={api}
+                projectId={projectId}
+                sourceType={sourceType}
+                taken={new Set(refs.map(refKey))}
+                disabled={disabled}
+                onPin={(r) => (onChange([...refs, r]), setAdding(false))}
+                onCancel={() => setAdding(false)}
+              />
+            }
+            artifact={
+              <AddArtifact
+                api={api}
+                projectId={projectId}
+                taken={new Set(artifacts.map(artifactKey))}
+                disabled={disabled}
+                onPin={(a) => (onArtifacts([...artifacts, a]), setAdding(false))}
+                onCancel={() => setAdding(false)}
+              />
+            }
           />
         ) : (
-          <button type="button" className="secondary small" disabled={disabled || full} onClick={() => setAdding(true)}>
+          <button type="button" className="secondary small" disabled={disabled || (full && filesFull)} onClick={() => setAdding(true)}>
             Add reference
           </button>
         )}
@@ -230,7 +287,7 @@ function AddReference({ api, projectId: here, sourceType, taken, disabled, onPin
   }
 
   return (
-    <div className="ref-add" role="group" aria-label="Add a reference" onKeyDown={(e) => e.key === "Escape" && (e.preventDefault(), onCancel())}>
+    <>
       <ProjectSelect api={api} id="ref-project" value={projectId} disabled={disabled} onChange={(x) => (setProject(x), setSource(""), setChosenRev(0), setSection(""))} />
       <Loaded state={objects} what="entries" empty={project && project.id !== here ? `Nothing to cite in ${project.name}.` : "Nothing to cite yet: this project has no other current entries."}>
         {(list) => (
@@ -337,6 +394,94 @@ function AddReference({ api, projectId: here, sourceType, taken, disabled, onPin
         </button>
         <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
       </div>
+    </>
+  );
+}
+
+// Chooses what to cite, an entry or an artifact, when there is room for both.
+function Add({ entries, files, entry, artifact, onCancel }: { entries: boolean; files: boolean; entry: ReactNode; artifact: ReactNode; onCancel: () => void }) {
+  const [kind, setKind] = useState(entries ? "entry" : "artifact");
+  return (
+    <div className="ref-add" role="group" aria-label="Add a reference" onKeyDown={(e) => e.key === "Escape" && (e.preventDefault(), onCancel())}>
+      <label htmlFor="ref-kind">Cite</label>
+      <select id="ref-kind" value={kind} onChange={(e) => setKind(e.target.value)}>
+        <option value="entry" disabled={!entries}>Entry</option>
+        <option value="artifact" disabled={!files}>Artifact</option>
+      </select>
+      {kind === "entry" ? entry : artifact}
     </div>
+  );
+}
+
+type AddArtifactProps = { api: Api; projectId: string; taken: Set<string>; disabled: boolean; onPin: (a: ArtifactReference) => void; onCancel: () => void };
+
+// An artifact of this project, at one of its revisions.
+function AddArtifact({ api, projectId, taken, disabled, onPin, onCancel }: AddArtifactProps) {
+  const [source, setSource] = useState("");
+  const [chosenRev, setChosenRev] = useState(0); // 0 follows the current revision
+  const files = useLoad(
+    () => api<{ artifacts: Artifact[] }>(p(projectId, "/artifacts")).then((r) => [...r.artifacts].sort((a, b) => a.filename.localeCompare(b.filename))),
+    [api, projectId],
+  );
+  const revsLoad = useLoad(
+    () => (source ? api<{ revisions: Artifact[] }>(p(projectId, `/artifacts/${encodeURIComponent(source)}/revisions`)).then((r) => r.revisions) : Promise.resolve(null)),
+    [api, projectId, source],
+  );
+  const revs = revsLoad.data?.[0]?.id === source ? revsLoad.data : null; // never the revisions of an earlier choice
+  const current = revs?.at(-1)?.revision ?? 0;
+  const picked = revs?.find((r) => r.revision === (chosenRev || current));
+  const duplicate = !!picked && taken.has(artifactKey({ artifact_id: source, cited_revision: picked.revision }));
+
+  function pin() {
+    if (!picked || duplicate) return;
+    onPin({
+      artifact_id: source,
+      filename: picked.filename,
+      media_type: picked.declared_media_type,
+      cited_revision: picked.revision,
+      current_revision: current,
+      outdated: picked.revision < current,
+      removed: false,
+    });
+  }
+
+  return (
+    <>
+      <Loaded state={files} what="artifacts" empty="Nothing to cite yet: this project has no artifacts.">
+        {(list) => (
+          <>
+            <label htmlFor="ref-artifact">Artifact</label>
+            <select id="ref-artifact" value={source} disabled={disabled} onChange={(e) => (setSource(e.target.value), setChosenRev(0))}>
+              <option value="">Choose an artifact…</option>
+              {list.map((a) => <option key={a.id} value={a.id}>{a.filename}</option>)}
+            </select>
+          </>
+        )}
+      </Loaded>
+      {source && (
+        <Loaded state={{ ...revsLoad, data: revs }} what="revisions">
+          {(list) => (
+            <>
+              <label htmlFor="ref-artifact-revision">Revision</label>
+              <select id="ref-artifact-revision" value={picked?.revision ?? current} disabled={disabled} onChange={(e) => setChosenRev(Number(e.target.value))}>
+                {[...list].reverse().map((r) => (
+                  <option key={r.revision} value={r.revision}>
+                    r{r.revision}
+                    {r.revision === current ? " (current)" : ""}: {r.filename}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+        </Loaded>
+      )}
+      {duplicate && <p className="hint">This revision is already pinned.</p>}
+      <div className="actions">
+        <button type="button" className="secondary" disabled={disabled || !picked || duplicate} onClick={pin}>
+          {picked ? `Pin r${picked.revision}` : "Pin artifact"}
+        </button>
+        <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
+      </div>
+    </>
   );
 }

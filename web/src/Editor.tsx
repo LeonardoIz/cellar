@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ApiError, o, p, type Api, type CellarObject, type Change, type Reference, type Project } from "./api";
+import { ApiError, o, p, type Api, type ArtifactReference, type CellarObject, type Change, type Reference, type Project } from "./api";
 import { LinkTextarea } from "./LinkTextarea";
 import { MarkdownField, Modes, saveShortcut, TitleField, WritingHelp } from "./Prose";
-import { foreign, MAX_REFERENCES, ReferencePicker } from "./References";
+import { foreign, MAX_REFERENCES, pinnedArtifacts, ReferencePicker } from "./References";
 import { descriptionProblem, message, NOUN, PAGES_HELP, textProblem } from "./ui";
 
 export type ObjectType = "document" | "note" | "finding" | "decision" | "handoff" | "skill";
@@ -28,7 +28,7 @@ type Status =
   | { step: "uncertain" }
   | { step: "conflict"; text: string; latest?: CellarObject; loadError?: string };
 
-type Draft = { title: string; body: string; progress: string; nextAction: string; description: string; refs: Reference[] };
+type Draft = { title: string; body: string; progress: string; nextAction: string; description: string; refs: Reference[]; artifacts: ArtifactReference[] };
 type Errors = { title?: string; progress?: string; nextAction?: string; description?: string };
 
 const MAX_BODY = 256 * 1024;
@@ -50,6 +50,7 @@ const fromObject = (x: CellarObject | null): Draft => ({
   nextAction: x?.fields?.next_action ?? "",
   description: x?.fields?.description ?? "",
   refs: x?.references ?? [],
+  artifacts: x?.artifacts ?? [],
 });
 
 // The write body for a draft. The fields of a handoff or a skill come from the form; any other stored fields are kept as they were.
@@ -68,6 +69,7 @@ function content(type: ObjectType, base: CellarObject | null, d: Draft) {
     ...(d.refs.length
       ? { references: d.refs.map((r) => ({ object_id: r.object_id, revision: r.cited_revision, ...(r.section ? { section: r.section } : {}) })) }
       : {}),
+    ...pinnedArtifacts(d.artifacts),
   };
 }
 
@@ -80,7 +82,7 @@ export function Editor({ api, projectId, projectName, target, onDirty, latestRev
   const type = (base?.type ?? chosen) as ObjectType;
   const privacyChoice = !base && (chosen === "document" || chosen === "note"); // only at creation: never changes who can read an entry
   const [draft, setDraft] = useState<Draft>(() => fromObject(base));
-  const { title, body, progress, nextAction, description, refs } = draft;
+  const { title, body, progress, nextAction, description, refs, artifacts } = draft;
   const privateRefs = refs.some((r) => r.type === "note");
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
   const [preview, setPreview] = useState(false);
@@ -138,6 +140,7 @@ export function Editor({ api, projectId, projectName, target, onDirty, latestRev
     if (first) return first.current?.focus();
     if (new TextEncoder().encode(body).length > MAX_BODY) return setStatus({ step: "error", text: "The body is larger than 256 KiB." });
     if (refs.length > MAX_REFERENCES) return setStatus({ step: "error", text: `Pin at most ${MAX_REFERENCES} references.` });
+    if (artifacts.length > MAX_REFERENCES) return setStatus({ step: "error", text: `Pin at most ${MAX_REFERENCES} artifacts.` });
 
     const path = base ? o(projectId, base.id, "/revisions") : p(projectId, "/objects");
     const write = { ...content(type, base, draft), title: title.trim() };
@@ -313,7 +316,7 @@ export function Editor({ api, projectId, projectName, target, onDirty, latestRev
         {skill && `${PAGES_HELP} `}Type [[ to link another entry at its current revision, or [[ with the slug of another project and a colon for one of its entries. Paste or drop images, audio or video to attach them to the project.
       </WritingHelp>
 
-      <ReferencePicker api={api} projectId={projectId} sourceType={type} refs={refs} onChange={(r) => set({ refs: r })} disabled={busy} />
+      <ReferencePicker api={api} projectId={projectId} sourceType={type} refs={refs} onChange={(r) => set({ refs: r })} artifacts={artifacts} onArtifacts={(a) => set({ artifacts: a })} disabled={busy} />
 
       {status.step === "error" && <p role="alert" className="error">Not saved: {status.text}</p>}
       {status.step === "uncertain" && (
@@ -410,6 +413,7 @@ function Snapshot({ label, caption, type, draft }: { label: string; caption: str
         {draft.refs.length
           ? `References:\n${draft.refs.map((r) => `- ${r.title} r${r.cited_revision}${r.section ? ` § ${r.section}` : ""}`).join("\n")}`
           : "No references"}
+        {draft.artifacts.length > 0 && `\n\nArtifacts:\n${draft.artifacts.map((a) => `- ${a.filename} r${a.cited_revision}`).join("\n")}`}
       </div>
     </figure>
   );

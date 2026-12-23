@@ -33,7 +33,7 @@ type OverviewNode struct {
 }
 
 // OverviewEdge is a stored link from an object's current revision to another returned
-// node: a reference (including canvas cards) or a canvas image of an artifact.
+// node: a reference (including canvas cards and cited artifacts) or a canvas image of an artifact.
 type OverviewEdge struct {
 	From     string `json:"from"`
 	To       string `json:"to"`
@@ -131,6 +131,11 @@ func (s *Service) Overview(ctx context.Context, actor Principal, projectRef stri
 		FROM objects o JOIN refs f ON f.object_id = o.id AND f.revision = o.current_revision
 		JOIN objects t ON t.id = f.target_id
 		WHERE o.id IN (SELECT value FROM json_each(?1)) AND f.target_id IN (SELECT value FROM json_each(?2))
+		UNION
+		SELECT f.object_id, f.artifact_id, 'reference', f.artifact_revision, '', a.current_revision
+		FROM objects o JOIN artifact_refs f ON f.object_id = o.id AND f.revision = o.current_revision
+		JOIN artifacts a ON a.id = f.artifact_id AND a.project_id = o.project_id
+		WHERE o.id IN (SELECT value FROM json_each(?1)) AND a.id IN (SELECT value FROM json_each(?2))
 		UNION
 		SELECT o.id, a.id, 'image', json_extract(el.value, '$.revision'), '', a.current_revision
 		FROM objects o JOIN revisions r ON r.object_id = o.id AND r.revision = o.current_revision,

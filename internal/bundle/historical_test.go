@@ -55,7 +55,7 @@ func TestHistoricalEntriesSurviveExportAndImport(t *testing.T) {
 	}
 
 	plain, b := export()
-	if b.Manifest.Version != VersionHistorical || len(b.Manifest.External) != 0 {
+	if b.Manifest.Version != Version040 || len(b.Manifest.External) != 0 {
 		t.Fatalf("manifest %+v", b.Manifest)
 	}
 	importTwice(plain)
@@ -65,7 +65,7 @@ func TestHistoricalEntriesSurviveExportAndImport(t *testing.T) {
 	away := must(g.svc.CreateObject(f.ctx, f.owner, f.alpha.ID, "", core.Draft{Type: core.TypeDocument, Title: "Elsewhere"}))
 	must(g.svc.UpdateObject(f.ctx, f.owner, "home", old.ID, "", 1, core.Draft{Title: "Old", Fields: mark(away.ID)}))
 	out, b := export()
-	if b.Manifest.Version != VersionHistorical || len(b.Manifest.External) != 1 {
+	if b.Manifest.Version != Version040 || len(b.Manifest.External) != 1 {
 		t.Fatalf("manifest %+v", b.Manifest)
 	}
 	importTwice(out)
@@ -95,7 +95,7 @@ func TestHistoricalEntriesSurviveExportAndImport(t *testing.T) {
 	// Version 3 is only for bundles that need it.
 	_, unmarked, _ := exported(t)
 	dir := clone(t, unmarked)
-	edit(t, dir, manifestPath, func(m *Manifest) { m.Version = VersionHistorical })
+	edit(t, dir, manifestPath, func(m *Manifest) { m.Version = Version040 })
 	if _, err := Load(f.ctx, dir); err == nil {
 		t.Fatal("loaded")
 	}

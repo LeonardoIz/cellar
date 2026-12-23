@@ -100,21 +100,23 @@ type listObjectsIn struct {
 }
 
 type recordIn struct {
-	Project        string          `json:"project" jsonschema:"project slug or ID"`
-	Title          string          `json:"title" jsonschema:"the statement itself, 1 to 200 characters"`
-	Body           string          `json:"body,omitempty" jsonschema:"optional Markdown detail, at most 256 KiB"`
-	References     []core.RefInput `json:"references,omitempty" jsonschema:"evidence, of this project or another: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50"`
-	IdempotencyKey string          `json:"idempotency_key,omitempty" jsonschema:"retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters"`
+	Project        string                  `json:"project" jsonschema:"project slug or ID"`
+	Title          string                  `json:"title" jsonschema:"the statement itself, 1 to 200 characters"`
+	Body           string                  `json:"body,omitempty" jsonschema:"optional Markdown detail, at most 256 KiB"`
+	References     []core.RefInput         `json:"references,omitempty" jsonschema:"evidence, of this project or another: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50"`
+	Artifacts      []core.ArtifactRefInput `json:"artifacts,omitempty" jsonschema:"files of this project to cite: artifact_id and revision (0 or absent pins the current one); at most 50"`
+	IdempotencyKey string                  `json:"idempotency_key,omitempty" jsonschema:"retrying with the same key returns the original result instead of writing twice; at most 200 printable ASCII characters"`
 }
 
 type handoffIn struct {
-	Project        string          `json:"project" jsonschema:"project slug or ID"`
-	Objective      string          `json:"objective" jsonschema:"what the task is for, 1 to 200 characters"`
-	NextAction     string          `json:"next_action" jsonschema:"the next concrete step"`
-	Progress       string          `json:"progress,omitempty" jsonschema:"what is already done"`
-	Body           string          `json:"body,omitempty" jsonschema:"optional Markdown detail"`
-	References     []core.RefInput `json:"references,omitempty" jsonschema:"evidence, of this project or another: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50"`
-	IdempotencyKey string          `json:"idempotency_key,omitempty" jsonschema:"retrying with the same key returns the original result instead of writing twice"`
+	Project        string                  `json:"project" jsonschema:"project slug or ID"`
+	Objective      string                  `json:"objective" jsonschema:"what the task is for, 1 to 200 characters"`
+	NextAction     string                  `json:"next_action" jsonschema:"the next concrete step"`
+	Progress       string                  `json:"progress,omitempty" jsonschema:"what is already done"`
+	Body           string                  `json:"body,omitempty" jsonschema:"optional Markdown detail"`
+	References     []core.RefInput         `json:"references,omitempty" jsonschema:"evidence, of this project or another: object_id, revision (0 or absent pins the current one) and optional section heading; at most 50"`
+	Artifacts      []core.ArtifactRefInput `json:"artifacts,omitempty" jsonschema:"files of this project to cite: artifact_id and revision (0 or absent pins the current one); at most 50"`
+	IdempotencyKey string                  `json:"idempotency_key,omitempty" jsonschema:"retrying with the same key returns the original result instead of writing twice"`
 }
 
 type globalListIn struct {
@@ -180,10 +182,11 @@ type objectsOut struct {
 }
 
 type citationsIn struct {
-	Project  string `json:"project" jsonschema:"project slug or ID of the object"`
-	ObjectID string `json:"object_id" jsonschema:"object ID"`
-	After    string `json:"after,omitempty" jsonschema:"object ID to continue after; pass next_after from the previous page"`
-	Limit    int    `json:"limit,omitempty" jsonschema:"1 to 200, default 50"`
+	Project    string `json:"project" jsonschema:"project slug or ID of the object or artifact"`
+	ObjectID   string `json:"object_id,omitempty" jsonschema:"object ID; give this or artifact_id"`
+	ArtifactID string `json:"artifact_id,omitempty" jsonschema:"artifact ID; give this or object_id"`
+	After      string `json:"after,omitempty" jsonschema:"object ID to continue after; pass next_after from the previous page"`
+	Limit      int    `json:"limit,omitempty" jsonschema:"1 to 200, default 50"`
 }
 
 type citationsOut struct {
@@ -230,7 +233,7 @@ func catalog(svc *core.Service) []registry.Operation {
 	record := func(typ string) func(context.Context, core.Principal, recordIn) (core.Object, error) {
 		return func(ctx context.Context, p core.Principal, in recordIn) (core.Object, error) {
 			return svc.CreateObject(ctx, p, in.Project, in.IdempotencyKey,
-				core.Draft{Type: typ, Title: in.Title, Body: in.Body, References: in.References})
+				core.Draft{Type: typ, Title: in.Title, Body: in.Body, References: in.References, Artifacts: in.Artifacts})
 		}
 	}
 	return []registry.Operation{
@@ -287,9 +290,16 @@ func catalog(svc *core.Service) []registry.Operation {
 				list, next, err := documents.ListPage(ctx, svc, p, in.Project, core.ListOptions{Type: in.Type, After: in.After, Limit: in.Limit})
 				return objectsOut{list, next}, err
 			}),
-		registry.New(read("citations.list", "List the entries, of any project, whose current revision cites an object, in pages. project_id and project_slug name another project; outdated says the object changed since.", registry.PermObjectsRead),
+		registry.New(read("citations.list", "List the entries whose current revision cites an object or an artifact, in pages. project_id and project_slug name another project; outdated says it changed since.", registry.PermObjectsRead),
 			func(ctx context.Context, p core.Principal, in citationsIn) (citationsOut, error) {
-				list, next, err := documents.Citations(ctx, svc, p, in.Project, in.ObjectID, in.After, in.Limit)
+				if (in.ObjectID == "") == (in.ArtifactID == "") {
+					return citationsOut{}, fmt.Errorf("%w: give object_id or artifact_id, not both", core.ErrInvalid)
+				}
+				cited, id := documents.Citations, in.ObjectID
+				if in.ArtifactID != "" {
+					cited, id = documents.ArtifactCitations, in.ArtifactID
+				}
+				list, next, err := cited(ctx, svc, p, in.Project, id, in.After, in.Limit)
 				return citationsOut{list, next}, err
 			}),
 		registry.New(read("citations.outdated", "List a project's references to an older revision than the target's current one, in pages. Fix one with memory.update or documents.update references. section_missing: the section is gone.", registry.PermObjectsRead),
@@ -366,7 +376,7 @@ func catalog(svc *core.Service) []registry.Operation {
 					fields["progress"] = in.Progress
 				}
 				return svc.CreateObject(ctx, p, in.Project, in.IdempotencyKey, core.Draft{Type: core.TypeHandoff,
-					Title: in.Objective, Body: in.Body, Fields: fields, References: in.References})
+					Title: in.Objective, Body: in.Body, Fields: fields, References: in.References, Artifacts: in.Artifacts})
 			}),
 	}
 }

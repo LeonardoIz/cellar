@@ -658,6 +658,21 @@ var migrations = []string{
 	// purged_at marks a project deleted for good with entries that other projects still cite.
 	// Its row only gives those citations a name: it stays trashed and its slug is free again.
 	`ALTER TABLE projects ADD COLUMN purged_at TEXT;`,
+
+	// artifact_refs holds the artifacts each revision cites. They are not a foreign key to
+	// artifacts, and keep the filename as cited, so that a citation still has its name once
+	// the artifact is deleted for good.
+	`CREATE TABLE artifact_refs (
+		object_id         TEXT NOT NULL,
+		revision          INTEGER NOT NULL,
+		position          INTEGER NOT NULL,
+		artifact_id       TEXT NOT NULL,
+		artifact_revision INTEGER NOT NULL,
+		filename          TEXT NOT NULL,
+		PRIMARY KEY (object_id, revision, position),
+		FOREIGN KEY (object_id, revision) REFERENCES revisions(object_id, revision)
+	) STRICT, WITHOUT ROWID;
+	CREATE INDEX artifact_refs_artifact ON artifact_refs(artifact_id);`,
 }
 
 // pageKey is a SQL expression for 12 random letters and digits, about 71 bits from SQLite's

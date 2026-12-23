@@ -1634,6 +1634,38 @@
         }
       }
     },
+    "/api/v1/projects/{project}/artifacts/{artifact}/citations": {
+      "parameters": [{"$ref": "#/components/parameters/ProjectRef"}, {"$ref": "#/components/parameters/ArtifactID"}],
+      "get": {
+        "operationId": "listArtifactCitations",
+        "tags": ["artifacts"],
+        "summary": "List the objects that cite an artifact",
+        "description": "The objects of the project whose current revision cites any revision of this artifact, or is a canvas that shows it as an image, except those in the trash. Private notes are left out for clients.",
+        "parameters": [
+          {"name": "limit", "in": "query", "description": "Maximum objects.", "schema": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100}},
+          {"name": "after", "in": "query", "description": "Continue after a page: its `next_after`.", "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "One entry per citing object, ordered by ID.",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["citations"],
+              "additionalProperties": false,
+              "properties": {
+                "citations": {"type": "array", "items": {"$ref": "#/components/schemas/Citation"}},
+                "next_after": {"$ref": "#/components/schemas/ID", "description": "Present when `limit` left objects out. Pass it as `after`."}
+              }
+            }}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
     "/api/v1/projects/{project}/artifacts/{artifact}/revisions": {
       "parameters": [{"$ref": "#/components/parameters/ProjectRef"}, {"$ref": "#/components/parameters/ArtifactID"}],
       "get": {
@@ -2928,6 +2960,30 @@
           "section": {"type": "string", "description": "Exact heading text, at most 200 UTF-8 bytes."}
         }
       },
+      "ArtifactRefInput": {
+        "type": "object",
+        "required": ["artifact_id"],
+        "additionalProperties": false,
+        "properties": {
+          "artifact_id": {"type": "string", "minLength": 1},
+          "revision": {"type": "integer", "minimum": 0, "description": "0 or absent pins the artifact's current revision."}
+        }
+      },
+      "ArtifactReference": {
+        "type": "object",
+        "required": ["artifact_id", "filename", "media_type", "cited_revision", "current_revision", "outdated", "removed"],
+        "additionalProperties": false,
+        "properties": {
+          "artifact_id": {"$ref": "#/components/schemas/ID"},
+          "filename": {"type": "string", "description": "As of the cited revision."},
+          "media_type": {"type": "string", "description": "The declared media type of the cited revision. Empty once purged."},
+          "cited_revision": {"type": "integer", "minimum": 1},
+          "current_revision": {"type": "integer", "minimum": 0, "description": "0 when the artifact is not there any more."},
+          "outdated": {"type": "boolean", "description": "The cited revision is older than the current one."},
+          "removed": {"type": "boolean", "description": "The artifact is in the trash or deleted for good."},
+          "purged": {"type": "boolean", "description": "The artifact was deleted for good, or did not come along when the project was imported: only its filename remains. Absent otherwise."}
+        }
+      },
       "Reference": {
         "type": "object",
         "required": ["object_id", "type", "title", "cited_revision", "current_revision", "outdated", "removed"],
@@ -3004,7 +3060,8 @@
           "title": {"$ref": "#/components/schemas/Name", "description": "A handoff's title is its objective."},
           "body": {"type": "string", "description": "Markdown, at most 256 KiB."},
           "fields": {"$ref": "#/components/schemas/Fields"},
-          "references": {"type": "array", "maxItems": 50, "items": {"$ref": "#/components/schemas/ReferenceInput"}}
+          "references": {"type": "array", "maxItems": 50, "items": {"$ref": "#/components/schemas/ReferenceInput"}},
+          "artifacts": {"type": "array", "maxItems": 50, "items": {"$ref": "#/components/schemas/ArtifactRefInput"}, "description": "Artifacts of this project to cite. Like `references`, a revision holds only what it lists. Not for a canvas, which shows artifacts as image elements."}
         }
       },
       "UpdateObject": {
@@ -3017,7 +3074,8 @@
           "title": {"$ref": "#/components/schemas/Name"},
           "body": {"type": "string", "description": "Markdown, at most 256 KiB."},
           "fields": {"$ref": "#/components/schemas/Fields"},
-          "references": {"type": "array", "maxItems": 50, "items": {"$ref": "#/components/schemas/ReferenceInput"}}
+          "references": {"type": "array", "maxItems": 50, "items": {"$ref": "#/components/schemas/ReferenceInput"}},
+          "artifacts": {"type": "array", "maxItems": 50, "items": {"$ref": "#/components/schemas/ArtifactRefInput"}, "description": "Artifacts of this project to cite. Like `references`, a revision holds only what it lists. Not for a canvas, which shows artifacts as image elements."}
         }
       },
       "Object": {
@@ -3037,6 +3095,7 @@
           "body": {"type": "string"},
           "fields": {"type": "object", "additionalProperties": {"type": "string"}},
           "references": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}, "description": "Private notes are left out for clients."},
+          "artifacts": {"type": "array", "items": {"$ref": "#/components/schemas/ArtifactReference"}, "description": "The artifacts this revision cites. Absent when there are none."},
           "cited_by": {"type": "integer", "minimum": 1, "description": "How many other entries, of any project, cite this one in their current revision, not counting private notes for clients. Absent when none does."},
           "author": {"$ref": "#/components/schemas/Author"},
           "created_at": {"$ref": "#/components/schemas/Time"}
@@ -3288,7 +3347,8 @@
           "text_truncated": {"type": "boolean"},
           "author": {"type": "string", "description": "Author name of the current revision."},
           "created_at": {"$ref": "#/components/schemas/Time"},
-          "references": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}}
+          "references": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}},
+          "artifacts": {"type": "array", "items": {"$ref": "#/components/schemas/ArtifactReference"}}
         }
       },
       "ContextPointer": {

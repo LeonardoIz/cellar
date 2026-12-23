@@ -36,16 +36,16 @@ import (
 	"github.com/LeonardoIz/cellar/internal/core"
 )
 
-// Format and Version identify the bundle layout in manifest.json. A bundle with a
-// historical revision has VersionHistorical, which builds before 0.4.0 cannot read.
-// Otherwise one that cites entries of other projects has VersionExternal, and any other
-// keeps Version, which builds before 0.3.0 can read. Manifest.External lists what is cited
-// of other projects, in VersionExternal and VersionHistorical.
+// Format and Version identify the bundle layout in manifest.json. A bundle with a revision
+// that uses something new in 0.4.0, being historical or citing artifacts, has Version040,
+// which earlier builds cannot read. Otherwise one that cites entries of other projects has
+// VersionExternal, and any other keeps Version, which builds before 0.3.0 can read.
+// Manifest.External lists what is cited of other projects, in VersionExternal and Version040.
 const (
-	Format            = "cellar-project-bundle"
-	Version           = 1
-	VersionExternal   = 2
-	VersionHistorical = 3
+	Format          = "cellar-project-bundle"
+	Version         = 1
+	VersionExternal = 2
+	Version040      = 3
 )
 
 // Manifest is the content of manifest.json.
@@ -128,8 +128,11 @@ type Revision struct {
 	Fields     map[string]string `json:"fields"`
 	Body       File              `json:"body"`
 	References []Reference       `json:"references"`
-	Author     Author            `json:"author"`
-	CreatedAt  string            `json:"created_at"`
+	// Artifacts are the cited artifacts, in citation order. One deleted at the source is
+	// not in the bundle.
+	Artifacts []ArtifactReference `json:"artifacts,omitempty"`
+	Author    Author              `json:"author"`
+	CreatedAt string              `json:"created_at"`
 }
 
 // Reference pins an exact revision of another exported object or an External, optionally one section, in citation order.
@@ -137,6 +140,13 @@ type Reference struct {
 	ObjectID string `json:"object_id"`
 	Revision int    `json:"revision"`
 	Section  string `json:"section"`
+}
+
+// ArtifactReference pins a revision of an artifact, with its filename as cited.
+type ArtifactReference struct {
+	ArtifactID string `json:"artifact_id"`
+	Revision   int    `json:"revision"`
+	Filename   string `json:"filename"`
 }
 
 // Artifact is the content of artifacts/<id>.json.
@@ -306,10 +316,14 @@ func (w *writer) export(ctx context.Context, tx *sql.Tx, bs *blobs.Store, opt Op
 			}
 		}
 	}
+	cited, err := loadArtifactRefs(ctx, tx, p.ID, opt.IncludeNotes)
+	if err != nil {
+		return sum, err
+	}
 	if err := w.mkdir("objects"); err != nil {
 		return sum, err
 	}
-	if err := w.writeRevisions(ctx, tx, p.ID, opt.IncludeNotes, objects, refs, &m, &sum); err != nil {
+	if err := w.writeRevisions(ctx, tx, p.ID, opt.IncludeNotes, objects, refs, cited, &m, &sum); err != nil {
 		return sum, err
 	}
 
@@ -474,10 +488,30 @@ func loadRefs(ctx context.Context, tx *sql.Tx, projectID string, notes bool) (ma
 	return refs, rows.Err()
 }
 
+func loadArtifactRefs(ctx context.Context, tx *sql.Tx, projectID string, notes bool) (map[revKey][]ArtifactReference, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT f.object_id, f.revision, f.artifact_id, f.artifact_revision, f.filename
+		FROM artifact_refs f JOIN objects o ON o.id = f.object_id
+		WHERE o.project_id = ?1 AND `+noteClause+` ORDER BY f.object_id, f.revision, f.position`, projectID, notes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	refs := map[revKey][]ArtifactReference{}
+	for rows.Next() {
+		var k revKey
+		var r ArtifactReference
+		if err := rows.Scan(&k.id, &k.rev, &r.ArtifactID, &r.Revision, &r.Filename); err != nil {
+			return nil, err
+		}
+		refs[k] = append(refs[k], r)
+	}
+	return refs, rows.Err()
+}
+
 // writeRevisions streams every revision body straight to its file, keeping one body in
 // memory at a time, and writes each object's metadata once its last revision is seen.
 func (w *writer) writeRevisions(ctx context.Context, tx *sql.Tx, projectID string, notes bool,
-	objects map[string]*Object, refs map[revKey][]Reference, m *Manifest, sum *Summary) error {
+	objects map[string]*Object, refs map[revKey][]Reference, cited map[revKey][]ArtifactReference, m *Manifest, sum *Summary) error {
 	rows, err := tx.QueryContext(ctx, `SELECT r.object_id, r.revision, r.action, r.undoes, r.removed, r.title, r.fields,
 			r.body, r.created_at, u.id, u.name, u.kind
 		FROM revisions r JOIN objects o ON o.id = r.object_id JOIN principals u ON u.id = r.author_id
@@ -532,8 +566,9 @@ func (w *writer) writeRevisions(ctx context.Context, tx *sql.Tx, projectID strin
 		if r.Fields == nil {
 			r.Fields = map[string]string{}
 		}
-		if historical(r) {
-			m.Version = VersionHistorical
+		r.Artifacts = cited[revKey{id, r.Revision}]
+		if needs040(r) {
+			m.Version = Version040
 		}
 		r.References = refs[revKey{id, r.Revision}]
 		if r.References == nil {
@@ -558,9 +593,11 @@ func (w *writer) writeRevisions(ctx context.Context, tx *sql.Tx, projectID strin
 	return nil
 }
 
-// historical reports whether a revision needs VersionHistorical: replaced_by comes only
-// with this status.
-func historical(r Revision) bool { return r.Fields[core.FieldStatus] == core.StatusHistorical }
+// needs040 reports whether a revision needs Version040: it is historical, the only status
+// that replaced_by comes with, or it cites artifacts.
+func needs040(r Revision) bool {
+	return r.Fields[core.FieldStatus] == core.StatusHistorical || len(r.Artifacts) > 0
+}
 
 func loadArtifacts(ctx context.Context, tx *sql.Tx, projectID string) ([]*Artifact, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT x.id, x.current_revision, x.created_at, c.id, c.name, c.kind,
