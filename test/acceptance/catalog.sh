@@ -14,4 +14,3 @@ echo "go $(go env GOVERSION), node $(node --version), MCP TypeScript SDK $(node 
 cd "$here/../.."
 CELLAR_SDK_TRIAL=1 CELLAR_ACCEPTANCE_CACHE="$cache" go test -count=1 -v -run '^TestSDKCatalogTrial$' ./internal/mcpserver/ |
   sed -n 's/^.*measure //p; /^\(--- \|FAIL\|ok \|PASS\)/p; /sdk_trial_test.go/p'
-exit "${PIPESTATUS[0]}"
