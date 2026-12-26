@@ -110,12 +110,16 @@ func startServe(t *testing.T, dir string, out io.Writer) func() error {
 	}()
 	select {
 	case addr := <-ready:
-		resp, err := http.Get("http://" + addr + "/healthz")
+		resp, err := http.Get("http://" + addr + "/health")
 		if err != nil {
 			cancel()
 			t.Fatal(err)
 		}
 		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			cancel()
+			t.Fatalf("GET /health: %s", resp.Status)
+		}
 	case err := <-done:
 		cancel()
 		t.Fatal(err)
