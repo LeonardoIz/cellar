@@ -745,7 +745,7 @@ func revisionParam(w http.ResponseWriter, r *http.Request) (int, bool) {
 
 // decode reads exactly one JSON object with known fields into v, or writes an error response.
 func (a *api) decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	if ct, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || ct != "application/json" {
+	if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct != "application/json" { // whatever its parameters
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
 		return false
 	}

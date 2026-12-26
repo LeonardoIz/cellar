@@ -305,7 +305,7 @@ func TestInvalidRequests(t *testing.T) {
 		contentType string
 		want        int
 	}{
-		{"text/plain", 415}, {"application/jsonp", 415}, {"Application/JSON; charset=utf-8", 201},
+		{"text/plain", 415}, {"application/jsonp", 415}, {"Application/JSON; charset=utf-8", 201}, {"application/json; charset", 409},
 	} {
 		req, _ := http.NewRequest("POST", e.srv.URL+"/api/v1/projects", strings.NewReader(`{"slug":"ok","name":"Ok"}`))
 		req.Header.Set("Authorization", "Bearer "+owner)
