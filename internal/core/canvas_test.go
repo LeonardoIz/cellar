@@ -108,7 +108,7 @@ func TestCanvasLifecycle(t *testing.T) {
 			p = f.a
 		}
 		n := 0
-		for _, o := range must(f.svc.ListObjectsWithExcerpts(f.ctx, p, "harbor-survey", "", false)) {
+		for _, o := range must(f.svc.ListObjectsPage(f.ctx, p, "harbor-survey", ListOptions{Excerpts: true})) {
 			if o.Format == FormatCanvas {
 				n++
 				if strings.Contains(o.Excerpt, "{") {

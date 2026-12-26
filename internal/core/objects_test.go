@@ -447,7 +447,7 @@ func TestListObjectsWithExcerpts(t *testing.T) {
 		gone.ID:     "",
 		note.ID:     "Budget worries",
 	}
-	got := must(f.svc.ListObjectsWithExcerpts(ctx, f.owner, hs, "", true))
+	got := must(f.svc.ListObjectsPage(ctx, f.owner, hs, ListOptions{IncludeRemoved: true, Excerpts: true}))
 	if len(got) != len(want) {
 		t.Fatalf("owner listing = %d entries", len(got))
 	}
@@ -457,12 +457,12 @@ func TestListObjectsWithExcerpts(t *testing.T) {
 		}
 	}
 	// A client never sees a private note, and the default listing carries no excerpt.
-	for _, c := range must(f.svc.ListObjectsWithExcerpts(ctx, f.b, hs, "", false)) {
+	for _, c := range must(f.svc.ListObjectsPage(ctx, f.b, hs, ListOptions{Excerpts: true})) {
 		if c.ObjectID == note.ID || c.ObjectID == gone.ID {
 			t.Fatalf("client listing has %s", c.Title)
 		}
 	}
-	if got := must(f.svc.ListObjectsWithExcerpts(ctx, f.b, hs, TypeHandoff, false)); len(got) != 2 {
+	if got := must(f.svc.ListObjectsPage(ctx, f.b, hs, ListOptions{Type: TypeHandoff, Excerpts: true})); len(got) != 2 {
 		t.Fatalf("handoff filter = %d", len(got))
 	}
 	for _, c := range must(f.svc.ListObjects(ctx, f.owner, hs, "", true)) {
