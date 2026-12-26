@@ -84,7 +84,7 @@ type response struct {
 	header http.Header
 }
 
-func (e *env) do(method, path, token string, body any) response {
+func (e *env) do(method, path, token string, body any, key ...string) response {
 	e.t.Helper()
 	var rd io.Reader
 	switch b := body.(type) {
@@ -98,6 +98,9 @@ func (e *env) do(method, path, token string, body any) response {
 	req, _ := http.NewRequest(method, e.srv.URL+path, rd)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if len(key) > 0 {
+		req.Header.Set("Idempotency-Key", key[0])
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -352,8 +355,8 @@ func TestHandoffScenarioOverREST(t *testing.T) {
 	decision := e.expect(201, "POST", objs, a, map[string]any{"type": "decision", "title": "Replace gauge G-7 before March", "references": cite}).body
 	handoffReq := map[string]any{"type": "handoff", "title": "Decide G-7 replacement", "references": cite,
 		"fields": map[string]string{"progress": "Finding and decision recorded", "next_action": "Request quote from Brightwater Marine"}}
-	handoff := e.doKeyed("POST", objs, a, "handoff-1", handoffReq)
-	retry := e.doKeyed("POST", objs, a, "handoff-1", handoffReq)
+	handoff := e.do("POST", objs, a, handoffReq, "handoff-1")
+	retry := e.do("POST", objs, a, handoffReq, "handoff-1")
 	if handoff.status != 201 || retry.status != 201 || retry.body["id"] != handoff.body["id"] {
 		t.Fatalf("handoff retry: %d %v / %d %v", handoff.status, handoff.body, retry.status, retry.body)
 	}
@@ -491,23 +494,6 @@ func TestHandoffScenarioOverREST(t *testing.T) {
 	e.expect(400, "GET", objs+"/"+dID+"?revision=0", b, nil)
 	e.expect(404, "GET", objs+"/"+dID+"?revision=9", b, nil)
 	e.expect(400, "POST", objs+"/"+dID+"/revisions", owner, map[string]any{"title": "No expectation"})
-}
-
-func (e *env) doKeyed(method, path, token, key string, body any) response {
-	e.t.Helper()
-	buf, _ := json.Marshal(body)
-	req, _ := http.NewRequest(method, e.srv.URL+path, bytes.NewReader(buf))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Idempotency-Key", key)
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	defer res.Body.Close()
-	r := response{status: res.StatusCode, header: res.Header}
-	json.NewDecoder(res.Body).Decode(&r.body)
-	return r
 }
 
 func TestWebUIRouting(t *testing.T) {

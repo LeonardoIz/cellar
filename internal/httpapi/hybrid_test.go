@@ -30,7 +30,7 @@ func hybridEnv(t *testing.T) (e *env, owner, client, proj, gaugeID, pumpID strin
 }
 
 // enableSemantic tests and activates the fake profile and waits for its first full pass.
-func (e *env) enableSemantic(owner, proj string, docs int) {
+func (e *env) enableSemantic(owner string, docs int) {
 	e.t.Helper()
 	e.expect(200, "POST", "/api/v1/semantic/test", owner, map[string]string{"profile": "fake"})
 	e.expect(200, "PUT", "/api/v1/semantic", owner, map[string]string{"profile": "fake"})
@@ -67,7 +67,7 @@ func TestHybridRetrievalREST(t *testing.T) {
 		t.Fatalf("disabled project reached the provider %d times", n)
 	}
 
-	e.enableSemantic(owner, proj, 2)
+	e.enableSemantic(owner, 2)
 	for _, text := range e.embedder.sent() {
 		if strings.Contains(text, noteMarker) || strings.Contains(text, "Private tide") {
 			t.Fatalf("private note sent to the provider: %q", text)
