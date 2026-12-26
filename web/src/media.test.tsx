@@ -1,11 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ApiError, type Api, type Artifact } from "./api";
 import { attachmentRef, Markdown } from "./markdown";
-import { Attachment, attachmentMarkdown, sniff, verifiedMedia, type AttachTarget } from "./media";
-import { MarkdownField } from "./Prose";
+import { Attachment, attachmentMarkdown, sniff, verifiedMedia } from "./media";
+import { box, Field } from "./testField";
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -89,16 +88,6 @@ test("an attachment plays from verified bytes with controls and no autoplay, or 
   expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:media");
 });
 
-function Field({ attach }: { attach?: AttachTarget }) {
-  const [value, setValue] = useState("Intro");
-  const [preview, setPreview] = useState(false);
-  return (
-    <MarkdownField value={value} onValue={setValue} preview={preview} onPreview={setPreview} attach={attach}>
-      <textarea aria-label="Body" value={value} onChange={(e) => setValue(e.target.value)} />
-    </MarkdownField>
-  );
-}
-const box = () => screen.getByRole("textbox", { name: "Body" }) as HTMLTextAreaElement;
 const file = (bytes: string, name: string, type = "") => new File([bin(bytes)], name, { type });
 const drop = (files: File[]) => fireEvent.drop(box(), { dataTransfer: { files, types: ["Files"] } });
 
@@ -110,7 +99,7 @@ test("dropped files wait for consent; a private note also needs explicit acknowl
     if (sent.length === 1) throw new ApiError(0, "network", "Network error");
     return artifact({ filename: "song.mp3", digest: SHA });
   }) as unknown as Api;
-  render(<Field attach={{ api, projectId: "p1", projectName: "Atlas", isPrivate: true }} />, { reactStrictMode: true });
+  render(<Field initial="Intro" attach={{ api, projectId: "p1", projectName: "Atlas", isPrivate: true }} />, { reactStrictMode: true });
   box().setSelectionRange(5, 5);
   drop([file(MP3, "song.mp3", "audio/mpeg"), file("%PDF-1.7", "doc.pdf", "image/png")]);
   await screen.findByText("Upload to Atlas?");
@@ -135,7 +124,7 @@ test("dropped files wait for consent; a private note also needs explicit acknowl
 test("pasting into a shared entry asks before uploading, and Cancel uploads nothing", async () => {
   const user = userEvent.setup();
   const api = vi.fn() as unknown as Api;
-  render(<Field attach={{ api, projectId: "p1", projectName: "Atlas", isPrivate: false }} />);
+  render(<Field initial="Intro" attach={{ api, projectId: "p1", projectName: "Atlas", isPrivate: false }} />);
   const paste = new Event("paste", { bubbles: true, cancelable: true });
   Object.assign(paste, { clipboardData: { files: [file(PNG, "image.png", "image/png")] } });
   box().dispatchEvent(paste);
@@ -150,7 +139,7 @@ test("pasting into a shared entry asks before uploading, and Cancel uploads noth
 });
 
 test("without a project, as in global memory, files are refused and nothing is uploaded", async () => {
-  render(<Field />);
+  render(<Field initial="Intro" />);
   expect(screen.queryByRole("button", { name: "Attach files" })).toBeNull();
   drop([file(PNG, "image.png", "image/png")]);
   await screen.findByText(/Files cannot be attached here: global entries hold text only/);
