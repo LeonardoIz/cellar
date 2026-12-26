@@ -1149,7 +1149,7 @@ type fence string
 
 // in reports whether line belongs to a block, whose fences do too.
 func (f *fence) in(line string) bool {
-	t := strings.TrimSpace(line)
+	t := strings.Trim(line, " \t\r\n")
 	var run string
 	if t != "" && (t[0] == '`' || t[0] == '~') && !indented(line) {
 		run = t[:len(t)-len(strings.TrimLeft(t, t[:1]))]
@@ -1173,7 +1173,7 @@ func (f *fence) heading(line string) (int, string) {
 	if f.in(line) || indented(line) {
 		return 0, ""
 	}
-	return heading(strings.TrimSpace(line))
+	return heading(strings.Trim(line, " \t\r\n"))
 }
 
 // indented reports whether line starts with four columns of space, too many for a fence or heading.

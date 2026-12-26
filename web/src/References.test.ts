@@ -20,9 +20,16 @@ test.each([
   ["tab", " \t```\n# one\n\t# code", ["one"]],
   ["indented closing", "```\n    ```\n# in\n```\n# after", ["after"]],
   ["in a nested list", "1. a\n    - b\n\n        ```sh\n        # in\n        ```\n# after", ["after"]],
+  ["other spaces", "\u00a0~~~\n\u00a0# no\n# one\n~~~\n~~~\u00a0\n# in", ["one"]],
   ["unclosed", "# before\r\n```\r\n# in", ["before"]],
 ])("finds the end of code like the server: %s", (_, body, want) => {
   expect(sections(body)).toEqual(want);
+});
+
+test("takes a moment on long runs", () => {
+  const start = performance.now();
+  for (const c of ["~", "`", "# #", "# "]) sections(`${c.repeat(80_000)}\u2028x`);
+  expect(performance.now() - start).toBeLessThan(1000);
 });
 
 test("a [[link]] finds its reference by title, or by slug and title in another project", () => {

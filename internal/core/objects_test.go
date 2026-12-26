@@ -354,6 +354,7 @@ func TestFencesFollowCommonMark(t *testing.T) {
 		"tab":                  {" \t```\n# one\n\t# code", []string{"one"}},
 		"indented closing":     {"```\n    ```\n# in\n```\n# after", []string{"after"}},
 		"in a nested list":     {"1. a\n    - b\n\n        ```sh\n        # in\n        ```\n# after", []string{"after"}},
+		"other spaces":         {"\u00a0~~~\n\u00a0# no\n# one\n~~~\n~~~\u00a0\n# in", []string{"one"}},
 		"unclosed":             {"# before\r\n```\r\n# in", []string{"before"}},
 	} {
 		var code fence
