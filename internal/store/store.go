@@ -165,13 +165,7 @@ func OpenVersion(ctx context.Context, dir string, want int) (*sql.DB, error) {
 
 // Close closes all connections.
 func (db *DB) Close() error {
-	err := db.write.Close()
-	if db.Read != nil {
-		if rerr := db.Read.Close(); err == nil {
-			err = rerr
-		}
-	}
-	return err
+	return errors.Join(db.write.Close(), db.Read.Close())
 }
 
 // Write runs fn in an immediate transaction on the single writer connection.

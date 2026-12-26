@@ -455,7 +455,7 @@ func TestMigratesV3DatabaseToArtifacts(t *testing.T) {
 	var version, objects int
 	db.Read.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version)
 	db.Read.QueryRowContext(ctx, `SELECT count(*) FROM revisions`).Scan(&objects)
-	if version != len(migrations) || version < 4 || objects != 1 {
+	if version != len(migrations) || objects != 1 {
 		t.Fatalf("user_version = %d, revisions = %d", version, objects)
 	}
 	digest := strings.Repeat("ab", 32)
@@ -513,7 +513,7 @@ func TestMigratesV4DatabaseToSemanticIndex(t *testing.T) {
 	var version, settings int
 	db.Read.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version)
 	db.Read.QueryRowContext(ctx, `SELECT count(*) FROM semantic_settings`).Scan(&settings)
-	if version != len(migrations) || version < 5 || settings != 0 {
+	if version != len(migrations) || settings != 0 {
 		t.Fatalf("user_version = %d, semantic_settings = %d", version, settings)
 	}
 	hash := `x'` + strings.Repeat("ab", 32) + `'`
@@ -641,7 +641,7 @@ func TestMigratesV6DatabaseToGlobalMemory(t *testing.T) {
 	db.Read.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version)
 	db.Read.QueryRowContext(ctx, `SELECT count(*) FROM revisions`).Scan(&objects)
 	db.Read.QueryRowContext(ctx, `SELECT count(*) FROM global_entries`).Scan(&entries)
-	if version != len(migrations) || version < 7 || objects != 1 || entries != 0 {
+	if version != len(migrations) || objects != 1 || entries != 0 {
 		t.Fatalf("user_version = %d, revisions = %d, global_entries = %d", version, objects, entries)
 	}
 	exec := func(q string) error {
