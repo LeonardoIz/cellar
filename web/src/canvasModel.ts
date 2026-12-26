@@ -93,7 +93,7 @@ export function make(kind: Exclude<Kind, "arrow" | "group">, cx: number, cy: num
 // The size an image of w by h pixels is placed at: its own shape, no larger than the default space for one.
 export function imageSize(w: number, h: number): { width: number; height: number } {
   if (!(w > 0 && h > 0)) return { width: SIZE.image.w, height: SIZE.image.h };
-  const k = Math.min(1, SIZE.image.w / w, SIZE.image.w / h);
+  const k = Math.min(1, SIZE.image.w / w, SIZE.image.h / h);
   return { width: size(w * k), height: size(h * k) };
 }
 
