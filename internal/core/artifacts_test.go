@@ -203,7 +203,7 @@ func TestArtifactMetadataValidation(t *testing.T) {
 	} {
 		_, err := f.art.Create(f.ctx, f.a, "alpha", "", in, failReader{t})
 		if !errors.Is(err, ErrInvalid) {
-			t.Errorf("%q accepted: %v", in, err)
+			t.Errorf("%+v accepted: %v", in, err)
 		}
 	}
 	_, err := f.art.Create(f.ctx, f.a, "alpha", "bad key", ArtifactInput{Filename: "ok"}, failReader{t})
@@ -348,6 +348,79 @@ func TestArtifactRetriesAreIdempotent(t *testing.T) {
 	}
 	if f.count(t, "artifact_revisions") != 3+1 { // alpha r1-r3 plus B's beta artifact
 		t.Fatalf("%d revisions", f.count(t, "artifact_revisions"))
+	}
+}
+
+// A write sets the page in the transaction that records its key, so a retry never undoes a later change.
+func TestArtifactRetriesKeepPage(t *testing.T) {
+	f := setupArtifacts(t)
+	title := " Shared "
+	in := ArtifactInput{Filename: "r.txt", Page: PageChange{Visibility: PageUnlisted, Title: &title}}
+	write := func(key string, in ArtifactInput) (Artifact, error) {
+		return f.art.Create(f.ctx, f.a, "alpha", key, in, strings.NewReader("one"))
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		noErr(t, f.svc.db.Write(f.ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(f.ctx, query, args...)
+			return err
+		}))
+	}
+
+	// A write whose page fails records nothing, and its retry sets the page.
+	exec(`CREATE TRIGGER fail BEFORE UPDATE ON artifact_pages BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+	if _, err := write("k", in); err == nil || f.count(t, "artifacts") != 0 || f.count(t, "artifact_idempotency") != 0 {
+		t.Fatalf("interrupted write: %v, %d artifacts", err, f.count(t, "artifacts"))
+	}
+	exec(`DROP TRIGGER fail`)
+	events := 0
+	f.svc.OnCommit(func(Event) { events++ })
+	x := must(write("k", in))
+	shared := must(f.art.Page(f.ctx, f.a, "alpha", x.ID))
+	if shared.Visibility != PageUnlisted || shared.Title != "Shared" {
+		t.Fatalf("page %+v", shared)
+	}
+	change := must(f.svc.Log(f.ctx, f.owner, "alpha", 0, 1))[0]
+	if change.Action != LogPage || change.Title != "r.txt" || change.Author.ID != f.a.ID || !change.Revertible {
+		t.Fatalf("log %+v", change)
+	}
+	noErr(t, f.svc.Revert(f.ctx, f.owner, change.ID))
+	private := must(f.art.Page(f.ctx, f.a, "alpha", x.ID))
+	if private.Visibility != PagePrivate || private.Key != shared.Key {
+		t.Fatalf("reverted page %+v", private)
+	}
+	replays := func(when string, in ArtifactInput) {
+		t.Helper()
+		if again := must(write("k", in)); again != x {
+			t.Fatalf("%s: retry %+v, original %+v", when, again, x)
+		}
+		if p := must(f.art.Page(f.ctx, f.a, "alpha", x.ID)); p != private {
+			t.Fatalf("%s: a retry changed the page to %+v", when, p)
+		}
+	}
+	replays("same request", in)
+	trimmed := "Shared"
+	replays("equivalent page", ArtifactInput{Filename: "r.txt", Page: PageChange{Visibility: "public", Title: &trimmed}})
+	if events != 2 { // the write and the revert
+		t.Fatalf("%d events", events)
+	}
+	for name, page := range map[string]PageChange{"none": {}, "no title": {Visibility: PageUnlisted}, "private": {Visibility: PagePrivate, Title: &title}} {
+		if _, err := write("k", ArtifactInput{Filename: "r.txt", Page: page}); !errors.Is(err, ErrConflict) {
+			t.Errorf("%s: a different page under the same key: %v", name, err)
+		}
+	}
+
+	// Keys recorded up to 0.4.0 have a hash without the page.
+	old := sha256.Sum256(fmt.Appendf(nil, `["%s","create","",0,{"filename":"r.txt","media_type":"application/octet-stream"},"%s",3]`, f.p.ID, x.Digest))
+	exec(`UPDATE artifact_idempotency SET request_hash = ? WHERE key = 'k'`, old[:])
+	replays("key of 0.4.0", in)
+	replays("key of 0.4.0 without a page", ArtifactInput{Filename: "r.txt"})
+
+	// A stale update leaves the page alone.
+	_, err := f.art.Update(f.ctx, f.a, "alpha", x.ID, "", 2, in, strings.NewReader("two"))
+	wantErr(t, err, ErrConflict)
+	if p := must(f.art.Page(f.ctx, f.a, "alpha", x.ID)); p != private {
+		t.Fatalf("a stale update changed the page to %+v", p)
 	}
 }
 
