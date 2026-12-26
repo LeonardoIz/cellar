@@ -136,16 +136,7 @@ func (a *api) allArtifacts(w http.ResponseWriter, r *http.Request, p core.Princi
 		return
 	}
 	list, err := a.arts.Pages(r.Context(), p)
-	type entry struct {
-		Artifact core.Artifact     `json:"artifact"`
-		Project  string            `json:"project"`
-		Page     core.ArtifactPage `json:"page"`
-	}
-	out := make([]entry, len(list))
-	for i, e := range list {
-		out[i] = entry{e.Artifact, e.Project, e.Page}
-	}
-	a.respond(w, r, http.StatusOK, map[string]any{"artifacts": out}, err)
+	a.respond(w, r, http.StatusOK, map[string]any{"artifacts": list}, err)
 }
 
 func (a *api) listArtifacts(w http.ResponseWriter, r *http.Request, p core.Principal) {
