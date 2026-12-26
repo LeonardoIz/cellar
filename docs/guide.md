@@ -63,7 +63,7 @@ The trash is in the same database as everything else, so it does not replace a [
 
 ## Take your data out
 
-**Settings**, **Data**, **Download ZIP** saves the current state of everything as files that open without Cellar: Markdown with YAML front matter, [JSON Canvas](https://jsoncanvas.org) and your artifacts. It includes private notes and leaves out earlier revisions and the trash. Cellar cannot import it. To move a project, use a [bundle](backup.md#move-one-project).
+**Settings**, **Data**, **Download ZIP** saves the current state of everything as files that open without Cellar: Markdown with YAML front matter, [JSON Canvas](https://jsoncanvas.org) and your artifacts. It includes private notes and leaves out earlier revisions and the trash. Historical entries keep `status` and, when set, `replaced_by` in the Markdown front matter or at the top level of the canvas. The replacement is a path from the ZIP root if included, otherwise its ID. Cellar cannot import it. To move a project, use a [bundle](backup.md#move-one-project).
 
 ## Stored in the browser
 

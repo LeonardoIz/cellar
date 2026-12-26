@@ -122,3 +122,24 @@ func TestFileNames(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoricalReplacement(t *testing.T) {
+	o := core.Object{Fields: map[string]string{core.FieldStatus: core.StatusHistorical, core.FieldReplacedBy: "next", core.FieldCanvas: `{"version":1,"elements":[]}`}}
+	for _, file := range []string{"", "projects/tides/notes/Next.md"} {
+		files := map[string]string{"next": file}
+		want := file
+		if want == "" {
+			want = "next"
+		}
+		if md := markdown(o, files, nil); !strings.Contains(md, "replaced_by: "+quote(want)+"\n") {
+			t.Errorf("markdown: %s", md)
+		}
+		var board struct {
+			Status     string `json:"status"`
+			ReplacedBy string `json:"replaced_by"`
+		}
+		if err := json.Unmarshal([]byte(must(canvas(o, files))), &board); err != nil || board.Status != core.StatusHistorical || board.ReplacedBy != want {
+			t.Errorf("canvas: %+v, %v", board, err)
+		}
+	}
+}

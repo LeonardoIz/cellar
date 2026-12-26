@@ -229,7 +229,7 @@
         "operationId": "download",
         "tags": ["identity"],
         "summary": "Download everything as a ZIP of readable files",
-        "description": "Owner only. The current entries of Global and of every project as Markdown, private notes included, canvases as JSON Canvas and artifacts as they are. Earlier revisions and the trash are left out, and it cannot be imported. A failure on the way cuts the connection.",
+        "description": "Owner only. The current entries of Global and of every project as Markdown, private notes included, canvases as JSON Canvas and artifacts as they are. Historical entries keep `status` and, when set, `replaced_by` in the Markdown front matter or at the top level of the canvas. The replacement is a path from the ZIP root if included, otherwise its ID. Earlier revisions and the trash are left out, and it cannot be imported. A failure on the way cuts the connection.",
         "responses": {
           "200": {
             "description": "The ZIP, named after the day.",
