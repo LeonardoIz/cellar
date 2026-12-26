@@ -63,9 +63,6 @@ type Artifacts struct {
 
 // NewArtifacts returns the artifact service. maxBytes bounds each upload and must be positive.
 func NewArtifacts(svc *Service, b *blobs.Store, maxBytes int64) (*Artifacts, error) {
-	if svc == nil || b == nil {
-		return nil, errors.New("core: artifacts need a service and a blob store")
-	}
 	if maxBytes <= 0 {
 		return nil, fmt.Errorf("core: artifact size limit must be positive, got %d", maxBytes)
 	}
