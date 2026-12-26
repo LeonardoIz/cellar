@@ -3,7 +3,6 @@ package bundle
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -58,7 +57,7 @@ func (g *target) importDir(t *testing.T, dir, slug string, notes bool) (ImportSu
 func (g *target) counts(t *testing.T) map[string]int {
 	t.Helper()
 	c := map[string]int{}
-	for _, table := range []string{"principals", "projects", "objects", "revisions", "refs", "search_docs", "search_fts",
+	for _, table := range []string{"principals", "projects", "objects", "revisions", "refs", "artifact_refs", "search_docs", "search_fts",
 		"artifacts", "artifact_revisions", "import_projects", "import_principals", "import_ids", "import_revisions", "semantic_settings", "semantic_passages"} {
 		var n int
 		if err := g.db.Read.QueryRow(`SELECT count(*) FROM ` + table).Scan(&n); err != nil {
@@ -67,6 +66,17 @@ func (g *target) counts(t *testing.T) map[string]int {
 		c[table] = n
 	}
 	return c
+}
+
+// importTwice imports the bundle in dir and checks that a second import adds and removes nothing.
+func (g *target) importTwice(t *testing.T, dir, slug string) {
+	t.Helper()
+	must(g.importDir(t, dir, slug, false))
+	before := g.counts(t)
+	must(g.importDir(t, dir, slug, false))
+	if after := g.counts(t); !maps.Equal(before, after) {
+		t.Fatalf("counts %v, then %v", before, after)
+	}
 }
 
 func (g *target) localID(t *testing.T, kind, sourceID string) string {
@@ -350,15 +360,7 @@ func TestImportRejectsDivergentAndUnrelatedDestinations(t *testing.T) {
 
 	// Same source, rewritten history: an imported revision's title differs.
 	div := clone(t, plain)
-	p := filepath.Join(div, "objects", f.handoff.ID, "object.json")
-	var o Object
-	if err := json.Unmarshal(must(os.ReadFile(p)), &o); err != nil {
-		t.Fatal(err)
-	}
-	o.Revisions[0].Title = "Rewritten"
-	if err := os.WriteFile(p, append(must(json.MarshalIndent(o, "", "  ")), '\n'), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	edit(t, div, objectPath(f.handoff.ID), func(o *Object) { o.Revisions[0].Title = "Rewritten" })
 	before := g.counts(t)
 	if _, err := g.importDir(t, div, "alpha", false); !errors.Is(err, ErrImportConflict) || !strings.Contains(err.Error(), "diverged") {
 		t.Fatalf("divergent import: %v", err)

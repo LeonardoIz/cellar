@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -142,13 +143,7 @@ func TestBackupCopiesDatabaseAndReferencedBlobsOnly(t *testing.T) {
 	files := tree(t, out)
 	first, second := digest("first bytes"), digest("second bytes")
 	want := []string{"blobs/sha256/" + min(first, second), "blobs/sha256/" + max(first, second), "cellar.db", "manifest.json"}
-	if got := slices.Sorted(func(yield func(string) bool) {
-		for k := range files {
-			if !yield(k) {
-				return
-			}
-		}
-	}); !slices.Equal(got, want) {
+	if got := slices.Sorted(maps.Keys(files)); !slices.Equal(got, want) {
 		t.Fatalf("files %v, want %v", got, want)
 	}
 	if string(files["blobs/sha256/"+second]) != "second bytes" {

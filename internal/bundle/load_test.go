@@ -33,17 +33,7 @@ func exported(t *testing.T) (f *fixture, plain, notes string) {
 func clone(t *testing.T, src string) string {
 	t.Helper()
 	dst := filepath.Join(t.TempDir(), "b")
-	err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(src, p)
-		if d.IsDir() {
-			return os.MkdirAll(filepath.Join(dst, rel), 0o700)
-		}
-		return os.WriteFile(filepath.Join(dst, rel), must(os.ReadFile(p)), 0o600)
-	})
-	if err != nil {
+	if err := os.CopyFS(dst, os.DirFS(src)); err != nil {
 		t.Fatal(err)
 	}
 	return dst
@@ -195,7 +185,7 @@ func TestLoadRejectsInvalidBundles(t *testing.T) {
 	}{
 		// Format and strict JSON.
 		"missing manifest":    {plain, func(d string) { os.Remove(filepath.Join(d, manifestPath)) }},
-		"future version":      {plain, manifest(func(m *Manifest) { m.Version = 3 })},
+		"future version":      {plain, manifest(func(m *Manifest) { m.Version = Version040 + 1 })},
 		"external version":    {plain, manifest(func(m *Manifest) { m.Version = VersionExternal })},
 		"unknown field":       {plain, replace(manifestPath, `"version": 1,`, `"version": 1, "extra": 1,`)},
 		"duplicate key":       {plain, replace(manifestPath, `"version": 1,`, `"version": 1, "version": 1,`)},
@@ -220,11 +210,14 @@ func TestLoadRejectsInvalidBundles(t *testing.T) {
 		"undo target":         {plain, object(docJSON, func(o *Object) { *o.Revisions[3].Undoes = 2 })},
 		"undo content":        {plain, object(docJSON, func(o *Object) { o.Revisions[3].Title = "Load report v3" })},
 		"undo not removal":    {plain, object(objectPath(f.removed.ID), func(o *Object) { o.Revisions[1].Removed = false })},
-		"update after removal": {plain, object(objectPath(f.removed.ID), func(o *Object) {
-			r := o.Revisions[1]
-			r.Revision, r.Action, r.Undoes, r.Removed, r.Body.Path = 3, "update", nil, false, bodyPath(o.ID, 3)
-			o.Revisions, o.CurrentRevision = append(o.Revisions, r), 3
-		})},
+		"update after removal": {plain, func(d string) {
+			write(bodyPath(f.removed.ID, 3), string(must(os.ReadFile(filepath.Join(d, bodyPath(f.removed.ID, 2))))))(d)
+			object(objectPath(f.removed.ID), func(o *Object) {
+				r := o.Revisions[1]
+				r.Revision, r.Action, r.Undoes, r.Removed, r.Body.Path = 3, "update", nil, false, bodyPath(o.ID, 3)
+				o.Revisions, o.CurrentRevision = append(o.Revisions, r), 3
+			})(d)
+		}},
 		"unknown field key": {plain, object(docJSON, func(o *Object) { o.Revisions[0].Fields["progress"] = "x" })},
 
 		// References and privacy.
@@ -294,6 +287,10 @@ func TestLoadRejectsInvalidBundles(t *testing.T) {
 			}
 		}},
 	}
+	reasons := map[string]string{ // for cases that a later check might reject too
+		"future version":       "unsupported format",
+		"update after removal": "an update follows an unremoved revision",
+	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			dir := clone(t, c.src)
@@ -305,6 +302,9 @@ func TestLoadRejectsInvalidBundles(t *testing.T) {
 			}
 			if !errors.Is(err, ErrInvalid) {
 				t.Fatalf("err = %v, want ErrInvalid", err)
+			}
+			if !strings.Contains(err.Error(), reasons[name]) {
+				t.Fatalf("err = %v, want %q", err, reasons[name])
 			}
 		})
 	}
