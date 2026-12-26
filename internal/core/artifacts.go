@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -215,17 +214,9 @@ func (a *Artifacts) write(ctx context.Context, actor Principal, projectRef, arti
 			return fmt.Errorf("%w: project %q changed during the upload", ErrConflict, projectRef)
 		}
 		if idemKey != "" {
-			var stored []byte
-			err := tx.QueryRowContext(ctx, `SELECT request_hash, artifact_id, revision FROM artifact_idempotency WHERE principal_id = ? AND key = ?`,
-				actor.ID, idemKey).Scan(&stored, &id, &rev)
-			if err == nil {
-				if !bytes.Equal(stored, hash[:]) && !bytes.Equal(stored, pageless[:]) {
-					return fmt.Errorf("%w: idempotency key was already used for a different request", ErrConflict)
-				}
-				replay = true
-				return nil
-			}
-			if !errors.Is(err, sql.ErrNoRows) {
+			replay, err = replayed(tx.QueryRowContext(ctx, `SELECT request_hash, artifact_id, revision FROM artifact_idempotency WHERE principal_id = ? AND key = ?`,
+				actor.ID, idemKey), &id, &rev, hash[:], pageless[:])
+			if err != nil || replay {
 				return err
 			}
 		}
