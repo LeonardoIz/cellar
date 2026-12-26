@@ -1,8 +1,8 @@
 // Package delivery serves artifact revisions on the dedicated artifact origin. The
 // application issues short-lived, opaque URL grants for an authenticated principal; the
-// artifact handler redeems them. It also serves the artifacts' lasting pages and their
-// index, showing the owner every one after a sign-in handed over by the application. Grants
-// and sign-ins live in memory only, so a restart ends them all.
+// artifact handler redeems them. It also serves individual artifact pages and redirects
+// the root to the application when HomeURL is set. Grants and sign-ins live in memory
+// only, so a restart ends them all.
 package delivery
 
 import (

@@ -1,8 +1,8 @@
 // Package artifactops is an internal module that turns large results into private
 // artifacts and returns references to them instead of the content. artifacts.list and
 // artifacts.get read artifact metadata, never bytes. artifacts.write stores text given inline,
-// artifacts.upload issues a link that takes a file of any size without passing it through
-// the model, and artifacts.page sets who can open an artifact at its lasting address. artifacts.export
+// artifacts.upload issues a direct link for files up to the configured per-revision limit,
+// and artifacts.page sets who can open an artifact at its lasting address. artifacts.export
 // streams a deterministic JSON export of pinned object revisions into core.Artifacts;
 // artifacts.grant issues a short-lived link to one exact artifact revision. Both act
 // through core with the caller's principal, so current access applies on every call.
