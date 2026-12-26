@@ -92,7 +92,7 @@ An example, recording a decision that cites one section of a report:
 ### Safe writes
 
 - Updates need `expected_revision`, the revision the agent last read. If the entry changed since, the call fails with `conflict:` and names the current revision.
-- With an `idempotency_key`, repeating a call returns the first result and writes nothing new. Use it to retry when no answer arrives. Repeating `artifacts.write` or an upload does not change the page again: the answer has the page as it is now.
+- With an `idempotency_key`, repeating a call returns the first result and writes nothing new. Use it for retries when the operation's input schema includes it. Repeating `artifacts.write` or an upload does not change the page again: the answer has the page as it is now.
 
 ## Skills
 
@@ -111,6 +111,6 @@ A failed call returns `isError: true` and a text that starts with a stable code:
 | `forbidden:` | The access of the client does not allow it |
 | `conflict:` | The entry changed, or the idempotency key was used for something else |
 | `too_large:` | The result or the file is over its limit. For a write, the message says whether it took effect |
-| `timeout:` | It took too long. A write may have taken effect: retry with the same `idempotency_key` |
+| `timeout:` | It took too long. A write may have taken effect: retry with the same `idempotency_key` if supplied |
 | `unavailable:` | Too many open links. Retry later |
 | `internal:` | Unexpected. The server log has the details |

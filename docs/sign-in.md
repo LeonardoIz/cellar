@@ -78,7 +78,7 @@ The browser opens Cellar, where the owner sees which application is asking and w
 
 Applications choose their own name and nobody verifies it. Allow a request only right after you start it.
 
-Cellar is its own OAuth 2.1 server, with authorization code and PKCE S256 for public clients and open dynamic registration, which by itself grants nothing. Access tokens last one hour and work only at `/mcp`. Refresh tokens last 30 days from their last use and change on each use. Only their hashes are stored. Client ID metadata documents are not supported, because they would make the server fetch addresses chosen by strangers.
+Cellar is its own OAuth 2.1 server, with authorization code and PKCE S256 for public clients and open dynamic registration, which by itself grants nothing. `POST /oauth/register` accepts a single JSON object of at most 64 KiB. Access tokens last one hour and work only at `/mcp`. Refresh tokens last 30 days from their last use and change on each use. Only their hashes are stored. Client ID metadata documents are not supported, because they would make the server fetch addresses chosen by strangers.
 
 ## Client tokens
 

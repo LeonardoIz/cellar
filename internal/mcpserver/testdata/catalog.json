@@ -1003,7 +1003,7 @@
     "openWorldHint": false,
     "readOnlyHint": false
    },
-   "description": "Run an operation found with discover, with arguments matching its input_schema. Writes accept idempotency_key for safe retries.",
+   "description": "Run an operation from discover. Match its input_schema and use idempotency_key for retries if listed.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -1079,7 +1079,7 @@
       ]
      },
      "query": {
-      "description": "plain words; every word must match",
+      "description": "free text, partial matches allowed",
       "type": "string"
      }
     },
