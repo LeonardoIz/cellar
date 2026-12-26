@@ -4368,7 +4368,7 @@ test("outdated citations are listed, compared and pinned one reference at a time
   await user.click(within(rows()[0]).getByRole("button", { name: "Cite r2" }));
   await waitFor(() => expect(screen.queryByText("Outdated citations")).toBeNull());
   expect(calls.filter((c) => c.method === "POST").at(-1)!.body).toMatchObject({ body: "Why. [[pier-repairs:Pier 4 scour is deeper]]" }); // the link follows the new title
-  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: project.name }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: project.name })));
 });
 
 test("a canvas citation is pinned in its cards, and a conflict shows on the row until retried", async () => {
