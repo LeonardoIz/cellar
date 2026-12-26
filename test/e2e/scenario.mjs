@@ -4,12 +4,10 @@
 // visible controls of the workspace: the project menu, the Documents, Memory, Artifacts and Activity sections,
 // Settings, the command palette and the canvas editor. Prints one JSON evidence line per check and exits non-zero
 // at the first failed check. Tokens stay in memory and are redacted from any output. Synthetic data only.
-import { spawn, execFileSync } from "node:child_process";
-import { createInterface } from "node:readline";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chromium } from "playwright-core";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { secrets, redact, record, check, startServer as serve, stopServer, mcpConnect as connectMCP } from "./harness.mjs";
 import { createRequire } from "node:module";
 import { mkdirSync, readFileSync } from "node:fs";
 
@@ -32,12 +30,6 @@ const DECISION = "Replace gauge G-7 before March";
 const HANDOFF = { objective: "Decide G-7 replacement", progress: "Finding and decision recorded", next_action: "Request quote from Brightwater Marine" };
 
 const sha256 = (b) => createHash("sha256").update(b).digest("hex");
-const secrets = [];
-const redact = (s) => secrets.reduce((t, x) => t.split(x).join("[redacted]"), String(s));
-const record = (step, observed = {}) => console.log(redact(JSON.stringify({ step, ...observed })));
-function check(cond, what) {
-  if (!cond) throw new Error(`check failed: ${what}`);
-}
 
 const loopback = (u) => ["127.0.0.1", "localhost", "[::1]"].includes(new URL(u).hostname) || /^(blob|data):/.test(u);
 const blocked = []; // any non-loopback request a browser tried
@@ -51,21 +43,13 @@ async function startServer() {
   const ownerToken = execFileSync(bin, ["bootstrap", "-data", data], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
   secrets.push(ownerToken);
   // Only what the server needs: no OIDC or other CELLAR_* variables from the caller's environment.
-  server = spawn(bin, ["serve", "-addr", "127.0.0.1:0", "-data", data], { env: { PATH: process.env.PATH, HOME: process.env.HOME }, stdio: ["ignore", "ignore", "pipe"] });
-  const lines = createInterface({ input: server.stderr });
-  const base = await new Promise((resolve, reject) => {
-    server.once("exit", (c) => reject(new Error(`server exited ${c}`)));
-    setTimeout(() => reject(new Error("server did not report its address within 10 s")), 10_000).unref();
-    lines.on("line", (l) => {
-      serverLog.push(l);
-      const m = l.match(/cellar listening"? addr=(127\.0\.0\.1:\d+)/);
-      if (m) resolve(`http://${m[1]}`);
-    });
-  });
+  const started = await serve(bin, data, "127.0.0.1:0", {}, serverLog, /cellar listening"? addr=(127\.0\.0\.1:\d+)/);
+  server = started.server;
+  const base = `http://${started.match[1]}`;
   return { base, ownerToken };
 }
 
-const { base, ownerToken } = await startServer().catch((e) => (console.error(redact(e.message)), server?.kill("SIGKILL"), process.exit(1)));
+const { base, ownerToken } = await startServer().catch((e) => (console.error(redact(e.message)), process.exit(1)));
 const owner = async (method, path, body, status) => {
   const res = await fetch(`${base}/api/v1${path}`, {
     method,
@@ -76,24 +60,7 @@ const owner = async (method, path, body, status) => {
   return res.status === 204 ? null : res.json();
 };
 
-async function mcpConnect(token) {
-  const c = new Client({ name: "cellar-e2e", version: "1.0.0" });
-  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
-  return {
-    instructions: c.getInstructions() ?? "",
-    async call(name, args) {
-      const r = await c.callTool({ name, arguments: args });
-      seen.push(r.content[0].text);
-      return { isError: !!r.isError, text: r.content[0].text };
-    },
-    async ok(name, args) {
-      const r = await this.call(name, args);
-      check(!r.isError, `${name} ${JSON.stringify(args)}: ${r.text.slice(0, 200)}`);
-      return JSON.parse(r.text);
-    },
-    close: () => c.close(),
-  };
-}
+const mcpConnect = (token) => connectMCP(base, token, seen);
 
 async function ownerContext(label, options = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true, ...options });
@@ -188,7 +155,6 @@ async function compareR2(page, id) {
   const by = (await owner("GET", `/projects/${PROJECT}/objects/${id}/revisions`)).revisions.map((r) => r.author.name);
   check((await a.innerText()).includes(by[1]) && (await b.innerText()).includes(by[2]), `authors shown ${by}`);
   check((await page.getByRole("button", { name: "View current" }).count()) === 1, "View current kept");
-  return [a, b];
 }
 
 // Opt-in screenshots for review: CELLAR_E2E_SCREENSHOTS=<dir> (outside the repo). Normal runs write nothing.
@@ -950,7 +916,7 @@ try {
   check(uploads() === uploaded0 && !(await body.inputValue()).includes("dropped"), "a cancelled drop uploads and inserts nothing");
   check(await give("paste", [["tone.wav", "audio/wav", wav]]), "the browser does not paste the file");
   await consent.waitFor();
-  check(uploads() === uploaded0, "a paste uploads nothing uploaded0 consent");
+  check(uploads() === uploaded0, "a paste uploads nothing before consent");
   await consent.getByRole("checkbox", { name: `Share these files with every client of ${TITLE}` }).check();
   await consent.getByRole("button", { name: "Upload and insert" }).click();
   await A.page.getByText(`Uploaded 1 file to the artifacts of ${TITLE} and inserted its link.`).waitFor();
@@ -1549,7 +1515,6 @@ try {
 } finally {
   await mcp?.close().catch(() => {});
   await browser?.close().catch(() => {});
-  server.kill("SIGTERM");
-  await new Promise((r) => (server.exitCode !== null ? r() : server.once("exit", r)));
+  await stopServer(server);
 }
 process.exit(failed ? 1 : 0);
