@@ -124,26 +124,17 @@ func (s *Service) ReadSkill(ctx context.Context, actor Principal, projectRef, re
 // level 1 heading opens a page, unless it is the first thing in the body: that one is a title.
 func skillPages(body string) (string, []string) {
 	var pages []string
-	main, fence, started := len(body), "", false
+	var code fence
+	main, started := len(body), false
 	at := 0
 	for line := range strings.Lines(body) {
-		t := strings.TrimSpace(line)
-		switch {
-		case fence != "":
-			if strings.HasPrefix(t, fence) {
-				fence = ""
+		if l, text := code.heading(line); l == 1 && started {
+			if len(pages) == 0 {
+				main = at
 			}
-		case strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~"):
-			fence = t[:3]
-		default:
-			if l, text := heading(t); l == 1 && started {
-				if len(pages) == 0 {
-					main = at
-				}
-				pages = append(pages, text)
-			}
+			pages = append(pages, text)
 		}
-		started = started || t != ""
+		started = started || strings.TrimSpace(line) != ""
 		at += len(line)
 	}
 	return strings.TrimSpace(body[:main]), pages

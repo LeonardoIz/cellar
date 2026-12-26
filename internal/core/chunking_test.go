@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,21 @@ func TestObjectChunksRejectsInvalidInput(t *testing.T) {
 	}
 	if _, err := ObjectChunks(TypeNote, "Private", "body", nil); err != ErrNotFound {
 		t.Fatalf("private note: %v", err)
+	}
+}
+
+// The passages of markdown-v1 split at the fences it has always seen. If this changes, so must ChunkingVersion.
+func TestPassageFencesAreFixed(t *testing.T) {
+	cs := must(ObjectChunks(TypeDocument, "Doc", "````\n```\n# A\na\n````\n# B\n```x```\n# C", nil))
+	var got []string
+	for _, c := range cs {
+		got = append(got, c.Section+"|"+c.Content)
+	}
+	if want := []string{"|````\n```", "A|# A\na\n````\n# B\n```x```", "C|# C"}; !slices.Equal(got, want) {
+		t.Fatalf("passages %q", got)
+	}
+	if got := markdownBlocks("```\na\n\nb\n```go\n\nc\n\n```d```\n\ne"); !slices.Equal(got, []string{"```\na\n\nb\n```go", "c", "```d```\n\ne"}) {
+		t.Fatalf("blocks %q", got)
 	}
 }
 

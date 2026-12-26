@@ -13,18 +13,19 @@ const artifactKey = (a: Pick<ArtifactReference, "artifact_id" | "cited_revision"
 export const pinnedArtifacts = (list: ArtifactReference[] | undefined) =>
   list?.length ? { artifacts: list.map((a) => ({ artifact_id: a.artifact_id, revision: a.cited_revision })) } : {};
 
-// Mirrors section() in internal/core/objects.go: ATX headings outside code fences, first match wins.
+// Mirrors section() in internal/core/objects.go: ATX headings outside code fences as CommonMark delimits them, first match wins.
 export function sections(body: string): string[] {
   const out: string[] = [];
   let fence = "";
   for (const line of body.split("\n")) {
-    const t = line.trim();
+    const t = line.trimEnd();
+    const [, run, info] = t.match(/^ {0,3}(`{3,}|~{3,})(.*)$/) ?? [];
     if (fence) {
-      if (t.startsWith(fence)) fence = "";
-    } else if (t.startsWith("```") || t.startsWith("~~~")) {
-      fence = t.slice(0, 3);
+      if (run?.startsWith(fence) && !info) fence = "";
+    } else if (run && !(run[0] === "`" && info.includes("`"))) {
+      fence = run;
     } else {
-      const m = t.match(/^(#{1,6})(?:[ \t]+(.*))?$/);
+      const m = t.match(/^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/);
       if (!m) continue;
       let text = (m[2] ?? "").trim();
       const closed = text.replace(/#+$/, "");

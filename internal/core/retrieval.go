@@ -135,7 +135,8 @@ var (
 // as it needs.
 func plainExcerpt(body string, n int) string {
 	var words []string
-	runes, fence, leading := 0, "", true
+	var code fence
+	runes, leading := 0, true
 	if rest, ok := strings.CutPrefix(body, "---\n"); ok {
 		if _, after, closed := strings.Cut("\n"+rest, "\n---\n"); closed {
 			body = after
@@ -143,16 +144,11 @@ func plainExcerpt(body string, n int) string {
 	}
 	for line := range strings.Lines(body) {
 		t := strings.TrimSpace(line)
-		switch {
-		case fence != "":
-			if strings.HasPrefix(t, fence) {
-				fence = ""
-			}
+		if code.in(t) { // without its indentation, to drop the code in lists too
+			leading = false
 			continue
-		case strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~"):
-			fence, leading = t[:3], false
-			continue
-		case t == "":
+		}
+		if t == "" {
 			continue
 		}
 		for strings.HasPrefix(t, ">") {

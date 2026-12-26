@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -336,6 +337,61 @@ func TestSectionParsing(t *testing.T) {
 	}
 }
 
+// The web view's sections() has the same cases.
+func TestFencesFollowCommonMark(t *testing.T) {
+	for name, c := range map[string]struct {
+		body string
+		want []string
+	}{
+		"shorter run":          {"````\n```\n# in\n```\n````\n# after", []string{"after"}},
+		"longer run closes":    {"```\n# in\n`````  \n# after", []string{"after"}},
+		"text after the run":   {"```\n```go\n# in\n```\n# after", []string{"after"}},
+		"other character":      {"~~~\n```\n# in\n~~~\n# after", []string{"after"}},
+		"inline code":          {"```x``` is code\n\n# after", []string{"after"}},
+		"tilde with backticks": {"~~~ `x`\n# in\n~~~\n# after", []string{"after"}},
+		"three spaces":         {"   ```\n# in\n   ```\n   # after", []string{"after"}},
+		"four spaces":          {"    ```\n# one\n    ```\n    # code\n# two", []string{"one", "two"}},
+		"tab":                  {" \t```\n# one\n\t# code", []string{"one"}},
+		"indented closing":     {"```\n    ```\n# in\n```\n# after", []string{"after"}},
+		"in a nested list":     {"1. a\n    - b\n\n        ```sh\n        # in\n        ```\n# after", []string{"after"}},
+		"unclosed":             {"# before\r\n```\r\n# in", []string{"before"}},
+	} {
+		var code fence
+		var got []string
+		for _, line := range strings.Split(c.body, "\n") {
+			if l, text := code.heading(line); l > 0 {
+				got = append(got, text)
+			}
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: headings %q, want %q", name, got, c.want)
+		}
+	}
+	if got, ok := section("# A\n````\n```\n# B\n````\nend\n# B\ntrue", "A"); !ok || got != "````\n```\n# B\n````\nend" {
+		t.Errorf("section A = %q %v", got, ok)
+	}
+	if got, _ := section("# A\n````\n```\n# B\n````\nend\n# B\ntrue", "B"); got != "true" {
+		t.Errorf("section B = %q", got)
+	}
+	if main, pages := skillPages("Do it.\n````\n```\n# in\n````\n# Page"); main != "Do it.\n````\n```\n# in\n````" || !slices.Equal(pages, []string{"Page"}) {
+		t.Errorf("skill %q, pages %q", main, pages)
+	}
+}
+
+// Up to 0.4.0 the lines after ``` inside a longer fence were not code. What cites a heading
+// found among them stays readable and can be saved again.
+func TestSectionsCitedBeforeCommonMarkFences(t *testing.T) {
+	f := setup(t)
+	f.project(t, "hs")
+	doc := must(f.svc.CreateObject(f.ctx, f.a, "hs", "", Draft{Type: TypeDocument, Title: "Doc", Body: "````\n```\n# Old\ntext\n````"}))
+	refs := []RefInput{{ObjectID: doc.ID, Revision: 1, Section: "Old"}}
+	x := must(f.svc.CreateObject(f.ctx, f.a, "hs", "", Draft{Type: TypeDocument, Title: "Citing", References: refs}))
+	must(f.svc.UpdateObject(f.ctx, f.a, "hs", x.ID, "", 1, Draft{Title: "Citing", Body: "Edited", References: refs}))
+	if s := must(f.svc.ReadSection(f.ctx, f.a, "hs", doc.ID, 1, "Old")); s.Content != "text\n````" {
+		t.Fatalf("section %+v", s)
+	}
+}
+
 func TestObjectsSurviveReopen(t *testing.T) {
 	dir := t.TempDir()
 	ctx := context.Background()
@@ -432,6 +488,10 @@ func TestPlainExcerpt(t *testing.T) {
 		if got := plainExcerpt(body, excerptRunes); got != want {
 			t.Errorf("plainExcerpt(%q) = %q, want %q", body, got, want)
 		}
+	}
+	fenced := "Do\n````\n```\n# in\n````\n- a\n    - b\n\n        ```sh\n        run\n        ```\n```x``` after"
+	if got := plainExcerpt(fenced, excerptRunes); got != "Do a b x after" {
+		t.Errorf("around code = %q", got)
 	}
 	if got := plainExcerpt("one two three four", 9); got != "one two…" {
 		t.Errorf("clipped = %q", got)

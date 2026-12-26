@@ -1119,27 +1119,27 @@ func (s *Service) scanChanges(ctx context.Context, excerpts bool, query string, 
 
 // section returns the content under the first ATX heading whose text is name, up to
 // the next heading of the same or a higher level. Lines inside code fences are content.
+// Up to 0.4.0 fences were read as passageFence does. A section only found that way still
+// counts, so that what cites it can be read, saved and imported.
 func section(body, name string) (string, bool) {
+	out, ok := sectionUnder(body, name, new(fence).heading)
+	if !ok {
+		out, ok = sectionUnder(body, name, new(passageFence).heading)
+	}
+	return out, ok
+}
+
+func sectionUnder(body, name string, heading func(line string) (int, string)) (string, bool) {
 	var out []string
-	level, fence := 0, ""
+	level := 0
 	for _, line := range strings.Split(body, "\n") {
-		t := strings.TrimSpace(line)
-		switch {
-		case fence != "":
-			if strings.HasPrefix(t, fence) {
-				fence = ""
+		if l, text := heading(line); l > 0 {
+			if level > 0 && l <= level {
+				return strings.TrimSpace(strings.Join(out, "\n")), true
 			}
-		case strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~"):
-			fence = t[:3]
-		default:
-			if l, text := heading(t); l > 0 {
-				if level > 0 && l <= level {
-					return strings.TrimSpace(strings.Join(out, "\n")), true
-				}
-				if level == 0 && text == name {
-					level = l
-					continue
-				}
+			if level == 0 && text == name {
+				level = l
+				continue
 			}
 		}
 		if level > 0 {
@@ -1147,6 +1147,45 @@ func section(body, name string) (string, bool) {
 		}
 	}
 	return strings.TrimSpace(strings.Join(out, "\n")), level > 0
+}
+
+// fence follows the fenced code blocks of a Markdown text line by line, as CommonMark
+// delimits them. It holds the opening fence of the block it is in, or nothing.
+type fence string
+
+// in reports whether line belongs to a block, whose fences do too.
+func (f *fence) in(line string) bool {
+	t := strings.TrimSpace(line)
+	var run string
+	if t != "" && (t[0] == '`' || t[0] == '~') && !indented(line) {
+		run = t[:len(t)-len(strings.TrimLeft(t, t[:1]))]
+	}
+	info := t[len(run):]
+	if *f != "" {
+		if info == "" && strings.HasPrefix(run, string(*f)) {
+			*f = ""
+		}
+		return true
+	}
+	if len(run) < 3 || run[0] == '`' && strings.Contains(info, "`") {
+		return false
+	}
+	*f = fence(run)
+	return true
+}
+
+// heading is heading for a line that may be code.
+func (f *fence) heading(line string) (int, string) {
+	if f.in(line) || indented(line) {
+		return 0, ""
+	}
+	return heading(strings.TrimSpace(line))
+}
+
+// indented reports whether line starts with four columns of space, too many for a fence or heading.
+func indented(line string) bool {
+	rest := strings.TrimLeft(line, " ")
+	return len(line)-len(rest) > 3 || strings.HasPrefix(rest, "\t")
 }
 
 // heading returns the level and text of an ATX heading line, or 0.
