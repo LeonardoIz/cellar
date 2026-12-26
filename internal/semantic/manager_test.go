@@ -194,7 +194,7 @@ func TestManagerOfflineByDefault(t *testing.T) {
 
 func TestManagerSampleGating(t *testing.T) {
 	f := setup(t)
-	f.doc(core.TypeDocument, "Gauge", "pressure gauge")
+	gauge := f.doc(core.TypeDocument, "Gauge", "pressure gauge")
 	f.doc(core.TypeDocument, "Valve", "check valve")
 	e := newProbe("m1")
 	m := f.manager(t, map[string]embeddings.Embedder{"main": e})
@@ -254,7 +254,7 @@ func TestManagerSampleGating(t *testing.T) {
 		t.Fatalf("repeat activation: %v", err)
 	}
 	hits, err := m.Search(f.ctx, f.owner, "alpha", "gauge", 5)
-	if err != nil || len(hits) != 2 || hits[0].ObjectID != f.objectID("Gauge") {
+	if err != nil || len(hits) != 2 || hits[0].ObjectID != gauge.ID {
 		t.Fatalf("search %+v %v", hits, err)
 	}
 	if _, err := m.Search(f.ctx, f.owner, "alpha", " ", 5); !errors.Is(err, core.ErrInvalid) {
@@ -270,11 +270,6 @@ func TestManagerSampleGating(t *testing.T) {
 	if err := m.Activate(f.ctx, f.owner, "main"); !errors.Is(err, ErrNotTested) {
 		t.Fatalf("activation reused a consumed test: %v", err)
 	}
-}
-
-func (f *fixture) objectID(title string) string {
-	res := must(f.svc.Search(f.ctx, f.owner, "alpha", title, 0))
-	return res.Results[0].ObjectID
 }
 
 func TestManagerSearchFailuresAreSafe(t *testing.T) {
@@ -798,7 +793,7 @@ func TestManagerDisablePreemptsTests(t *testing.T) {
 	eventually(t, "queued test", func() bool {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		return m.set.tested["c"] == false
+		return !m.set.tested["c"]
 	})
 	cTests := c.total()
 
