@@ -120,17 +120,15 @@ func closed(t *testing.T, c *websocket.Conn) websocket.StatusCode {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	for {
-		if _, b, err := c.Read(ctx); err != nil {
-			code := websocket.CloseStatus(err)
-			if code == -1 {
-				t.Fatalf("want a close frame, got %v", err)
-			}
-			return code
-		} else if !strings.Contains(string(b), `"change"`) {
-			t.Fatalf("unexpected message %s", b)
-		}
+	_, b, err := c.Read(ctx)
+	if err == nil {
+		t.Fatalf("want a close frame, got %s", b)
 	}
+	code := websocket.CloseStatus(err)
+	if code == -1 {
+		t.Fatalf("want a close frame, got %v", err)
+	}
+	return code
 }
 
 func (e *env) rest(method, path, token string, body string) {
@@ -286,7 +284,7 @@ func TestNoticesFromEveryAdapter(t *testing.T) {
 }
 
 func TestRotationEndsTheStream(t *testing.T) {
-	e := setup(t, func(h *live.Hub) { h.RecheckEvery = 200 * time.Millisecond })
+	e := setup(t, func(h *live.Hub) { h.RecheckEvery = time.Hour })
 	c := e.subscribe()
 	if _, err := e.svc.BootstrapOwner(e.ctx, true); err != nil {
 		t.Fatal(err)
@@ -298,10 +296,11 @@ func TestRotationEndsTheStream(t *testing.T) {
 	if got := closed(t, c); got != live.CloseUnauthenticated {
 		t.Fatalf("close %d", got)
 	}
+}
 
-	// Without writes, the periodic check notices a rotation done by another process.
-	e.token, _ = e.svc.BootstrapOwner(e.ctx, true)
-	c = e.subscribe()
+func TestRotationEndsTheIdleStream(t *testing.T) {
+	e := setup(t, func(h *live.Hub) { h.RecheckEvery = 200 * time.Millisecond })
+	c := e.subscribe()
 	if _, err := e.svc.BootstrapOwner(e.ctx, true); err != nil {
 		t.Fatal(err)
 	}
