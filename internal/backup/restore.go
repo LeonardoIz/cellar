@@ -399,26 +399,8 @@ func checkRestoredDatabase(ctx context.Context, dir string, m Manifest) error {
 		return err
 	}
 	defer ro.Close()
-	rows, err := ro.QueryContext(ctx, `SELECT digest, min(size), max(size) FROM artifact_revisions GROUP BY digest ORDER BY digest`)
+	got, err := listBlobs(ctx, ro, invalid)
 	if err != nil {
-		return err
-	}
-	var got []bundle.File
-	for rows.Next() {
-		var f bundle.File
-		var max int64
-		if err := rows.Scan(&f.SHA256, &f.Size, &max); err != nil {
-			rows.Close()
-			return err
-		}
-		if f.Size != max {
-			rows.Close()
-			return invalid("blob %s is recorded with different sizes", f.SHA256)
-		}
-		f.Path = "blobs/sha256/" + f.SHA256
-		got = append(got, f)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
 	if !slices.Equal(got, m.Blobs) {
