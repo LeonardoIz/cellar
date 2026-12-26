@@ -10,7 +10,7 @@ curl -sS https://cellar.example.org/api/v1/projects/harbor-survey/search?q=gauge
 ## Requests
 
 - **Authentication.** `Authorization: Bearer <token>` with the owner's or a client's token. Access is read from the database on every request, so a change applies to the next one.
-- **Bodies** are JSON of at most 1 MiB, with no unknown fields. Artifact uploads are the raw file.
+- **Bodies** are a single JSON object of at most 1 MiB with `Content-Type: application/json` (parameters such as `charset=utf-8` are allowed), with no unknown fields. Artifact uploads are the raw file.
 - **`{project}`** accepts a slug or an ID.
 - **Times** are RFC 3339 in UTC. IDs are UUIDv7.
 

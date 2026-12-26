@@ -290,6 +290,7 @@ func TestInvalidRequests(t *testing.T) {
 		{`{"slug":"Bad Slug","name":"A"}`, 400},
 		{`{"slug":"ok","name":""}`, 400},
 		{`{"slug":"ok","name":"` + strings.Repeat("x", maxBodyBytes) + `"}`, 413},
+		{`{"slug":"ok","name":"Ok"}` + strings.Repeat(" ", maxBodyBytes), 413},
 	}
 	for _, c := range cases {
 		r := e.do("POST", "/api/v1/projects", owner, c.body)
@@ -297,14 +298,24 @@ func TestInvalidRequests(t *testing.T) {
 			t.Errorf("body %.40q: got %d %v, want %d with error", c.body, r.status, r.body, c.want)
 		}
 	}
-	req, _ = http.NewRequest("POST", e.srv.URL+"/api/v1/projects", strings.NewReader(`{"slug":"ok","name":"Ok"}`))
-	req.Header.Set("Authorization", "Bearer "+owner)
-	req.Header.Set("Content-Type", "text/plain")
-	if res, _ := http.DefaultClient.Do(req); res.StatusCode != 415 {
-		t.Fatalf("text/plain accepted: %d", res.StatusCode)
+	for _, tc := range []struct {
+		contentType string
+		want        int
+	}{
+		{"text/plain", 415}, {"application/jsonp", 415}, {"Application/JSON; charset=utf-8", 201},
+	} {
+		req, _ := http.NewRequest("POST", e.srv.URL+"/api/v1/projects", strings.NewReader(`{"slug":"ok","name":"Ok"}`))
+		req.Header.Set("Authorization", "Bearer "+owner)
+		req.Header.Set("Content-Type", tc.contentType)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != tc.want {
+			t.Errorf("%s: got %d, want %d", tc.contentType, res.StatusCode, tc.want)
+		}
 	}
-
-	e.expect(201, "POST", "/api/v1/projects", owner, map[string]string{"slug": "ok", "name": "Ok"})
 	e.expect(409, "POST", "/api/v1/projects", owner, map[string]string{"slug": "ok", "name": "Again"})
 	e.expect(404, "PUT", "/api/v1/clients/missing/access", owner, map[string]string{"access": "read"})
 	e.expect(400, "POST", "/api/v1/clients", owner, map[string]string{"name": "No access given"})
