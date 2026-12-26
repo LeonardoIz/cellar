@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -131,9 +132,7 @@ func (r *Registry) Register(ops ...Operation) error {
 		op.Permissions = slices.Clone(op.Permissions)
 		batch[op.ID] = &op
 	}
-	for id, op := range batch {
-		r.ops[id] = op
-	}
+	maps.Copy(r.ops, batch)
 	return nil
 }
 
