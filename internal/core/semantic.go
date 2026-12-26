@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -405,13 +406,7 @@ func offerHit(top []SemanticHit, h SemanticHit, k int) []SemanticHit {
 		return top
 	}
 	i, _ := slices.BinarySearchFunc(top, h, func(a, b SemanticHit) int {
-		if a.Score != b.Score {
-			if a.Score > b.Score {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.ObjectID, b.ObjectID)
+		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.ObjectID, b.ObjectID))
 	})
 	if i == k {
 		return top

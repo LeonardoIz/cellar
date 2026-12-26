@@ -181,13 +181,11 @@ func fuse(fts []SearchHit, sem []rankedHit) []rankedHit {
 		score[h.ObjectID] += 1.0 / float64(rrfK+i+1)
 	}
 	slices.SortStableFunc(order, func(a, b *rankedHit) int {
-		if c := cmp.Compare(score[b.ObjectID], score[a.ObjectID]); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(best[a.ObjectID], best[b.ObjectID]); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.ObjectID, b.ObjectID)
+		return cmp.Or(
+			cmp.Compare(score[b.ObjectID], score[a.ObjectID]),
+			cmp.Compare(best[a.ObjectID], best[b.ObjectID]),
+			cmp.Compare(a.ObjectID, b.ObjectID),
+		)
 	})
 	out := make([]rankedHit, len(order))
 	for i, rh := range order {
