@@ -109,7 +109,7 @@ func TestWrite(t *testing.T) {
 
 func TestFileNames(t *testing.T) {
 	d := writer{names: map[string]bool{}}
-	title := strings.Repeat("🌊", 80)
+	title := "A" + strings.Repeat("🌊", 79)
 	for _, suffix := range []string{"", " (2)"} {
 		file := d.name("notes", title, ".canvas")
 		if len(path.Base(file)) > 255 || !utf8.ValidString(file) || !strings.HasSuffix(file, suffix+".canvas") {
