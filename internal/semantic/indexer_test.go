@@ -168,9 +168,8 @@ func TestNewRequiresExactProfile(t *testing.T) {
 
 func TestIndexesSharedObjectsOnlyAndKeepsLocalSearch(t *testing.T) {
 	f := setup(t)
-	var docs []core.Object
 	for i := range 5 {
-		docs = append(docs, f.doc(core.TypeDocument, fmt.Sprintf("Gauge %d", i), fmt.Sprintf("calibration notes %d", i)))
+		f.doc(core.TypeDocument, fmt.Sprintf("Gauge %d", i), fmt.Sprintf("calibration notes %d", i))
 	}
 	f.doc(core.TypeNote, "Private", "secretword never leaves")
 	tk := f.activate(prof("m1", 4))
@@ -443,11 +442,7 @@ func TestCancelInFlightAndIdle(t *testing.T) {
 	ix.Idle = time.Hour
 	ctx, cancel = context.WithCancel(context.Background())
 	go func() { done <- ix.Run(ctx) }()
-	for deadline := time.Now().Add(10 * time.Second); !ix.Status().Idle; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("never went idle")
-		}
-	}
+	eventually(t, "idle", func() bool { return ix.Status().Idle })
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("run: %v", err)
