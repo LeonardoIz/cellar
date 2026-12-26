@@ -31,7 +31,7 @@ Restore into a new, empty volume with the version of Cellar that made the backup
 docker volume create cellar-restored
 docker run --rm --network none --user 1000:1000 --entrypoint /usr/bin/cellar \
   -v cellar_backup:/backup:ro -v cellar-restored:/data \
-  ghcr.io/leonardoiz/cellar:0.4.0 restore -in /backup/2027-01-15 -data /data
+  ghcr.io/leonardoiz/cellar:0.4.1 restore -in /backup/2027-01-15 -data /data
 ```
 
 Compose adds the name of the project to its volumes: check yours with `docker volume ls`. Then start Cellar with the restored volume and the same environment. Owner and client tokens keep working.
@@ -49,7 +49,7 @@ docker exec cellar ct run cellar -- cellar export -project harbor-survey -out /b
 # On the target, with its server stopped
 docker run --rm --network none --user 1000:1000 --entrypoint /usr/bin/cellar \
   -v cellar_data:/data -v cellar-bundles:/bundles:ro \
-  ghcr.io/leonardoiz/cellar:0.4.0 import -in /bundles/survey -project harbor-survey -data /data
+  ghcr.io/leonardoiz/cellar:0.4.1 import -in /bundles/survey -project harbor-survey -data /data
 ```
 
 Entries of other projects that this one cites do not travel, and `export` says how many there are. Where the bundle is imported, those citations keep the title and the name of the project, but cannot be opened. 0.2.0 cannot import such a bundle.
@@ -63,7 +63,7 @@ Private notes travel only with `-include-notes` on both sides. Clients of the so
 ```sh
 docker run --rm --network none --user 1000:1000 --entrypoint /usr/bin/cellar \
   -v cellar_data:/data -v "$PWD/notes:/in:ro" \
-  ghcr.io/leonardoiz/cellar:0.4.0 import-markdown -in /in/plan.md -project harbor-survey -type note -data /data
+  ghcr.io/leonardoiz/cellar:0.4.1 import-markdown -in /in/plan.md -project harbor-survey -type note -data /data
 ```
 
 `note` is private and `document` is shared with every client. The file must be UTF-8, at most 256 KiB and not behind a symbolic link.
