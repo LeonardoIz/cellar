@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/LeonardoIz/cellar/internal/blobs"
 	"github.com/LeonardoIz/cellar/internal/core"
 )
 
@@ -247,7 +248,7 @@ func (l *loader) readJSON(rel string, v any) error {
 		return err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(ctxReader{l.ctx, f}, maxJSONFile+1))
+	data, err := io.ReadAll(io.LimitReader(blobs.ContextReader(l.ctx, f), maxJSONFile+1))
 	if err != nil {
 		return err
 	}
@@ -295,7 +296,7 @@ func (l *loader) manifest() error {
 		}
 	}
 	for i, f := range m.Blobs {
-		if !validDigest(f.SHA256) || i > 0 && f.Path <= m.Blobs[i-1].Path || f.Path != blobPath(f.SHA256) || f.Size < 0 {
+		if !blobs.ValidDigest(f.SHA256) || i > 0 && f.Path <= m.Blobs[i-1].Path || f.Path != blobPath(f.SHA256) || f.Size < 0 {
 			return bad("manifest blob %d: digests must be unique, sorted and at their generated path", i+1)
 		}
 		l.b.blobs[f.SHA256] = f
@@ -400,7 +401,7 @@ func (l *loader) object(e Entry, o *Object) error {
 		if _, canvas := r.Fields[core.FieldCanvas]; canvas != originalCanvas {
 			return fail("document format cannot change between revisions")
 		}
-		if r.Body.Path != bodyPath(o.ID, r.Revision) || !validDigest(r.Body.SHA256) || r.Body.Size < 0 || r.Body.Size > core.MaxObjectBody {
+		if r.Body.Path != bodyPath(o.ID, r.Revision) || !blobs.ValidDigest(r.Body.SHA256) || r.Body.Size < 0 || r.Body.Size > core.MaxObjectBody {
 			return fail("invalid body file")
 		}
 		switch r.Action {

@@ -162,7 +162,7 @@ func verifyStored(ctx context.Context, bs *blobs.Store, f File) (bool, error) {
 	}
 	defer sf.Close()
 	h := sha256.New()
-	n, err := io.Copy(h, ctxReader{ctx, sf})
+	n, err := io.Copy(h, blobs.ContextReader(ctx, sf))
 	if err != nil {
 		return true, err
 	}
