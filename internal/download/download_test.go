@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"path"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/LeonardoIz/cellar/internal/blobs"
 	"github.com/LeonardoIz/cellar/internal/core"
@@ -34,8 +36,8 @@ func TestWrite(t *testing.T) {
 	owner := must(svc.Authenticate(ctx, token))
 	arts := must(core.NewArtifacts(svc, must(blobs.Open(dir)), 1<<20))
 	must(svc.CreateProject(ctx, owner, "tides", "Tides"))
-	img := must(arts.Create(ctx, owner, "tides", "", core.ArtifactInput{Filename: "tide chart.png", MediaType: "image/png"}, strings.NewReader("bytes")))
-	body := "![a](attachments/" + img.Digest + "/x.png) ![b](attachments/tide%20chart.png) ![c](attachments/none.png)"
+	img := must(arts.Create(ctx, owner, "tides", "", core.ArtifactInput{Filename: "CON.tide chart.png", MediaType: "image/png"}, strings.NewReader("bytes")))
+	body := "![a](attachments/" + img.Digest + "/x.png) ![b](attachments/CON.tide%20chart.png) ![c](attachments/none.png)"
 	doc := must(svc.CreateObject(ctx, owner, "tides", "", core.Draft{Type: core.TypeDocument, Title: "Plan: A/B", Body: body}))
 	must(svc.CreateObject(ctx, owner, "tides", "", core.Draft{Type: core.TypeDocument, Title: "plan- a-b"}))
 	must(svc.CreateObject(ctx, owner, "tides", "", core.Draft{Type: core.TypeNote, Title: "Mine", Body: "secret"}))
@@ -66,18 +68,18 @@ func TestWrite(t *testing.T) {
 		names = append(names, f.Name)
 	}
 	slices.Sort(names)
-	want := []string{"global/skills/deploy.md", "projects/atlas/findings/Abroad.md", "projects/tides/artifacts/tide chart.png", "projects/tides/canvases/Board.canvas", "projects/tides/handoffs/Resume.md",
+	want := []string{"global/skills/deploy.md", "projects/atlas/findings/Abroad.md", "projects/tides/artifacts/_CON.tide chart.png", "projects/tides/canvases/Board.canvas", "projects/tides/handoffs/Resume.md",
 		"projects/tides/notes/Plan- A-B.md", "projects/tides/notes/plan- a-b (2).md", "projects/tides/private-notes/Mine.md"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("files %q", names)
 	}
-	if s := files["projects/tides/notes/Plan- A-B.md"]; !strings.HasSuffix(s, "![a](../artifacts/tide%20chart.png) ![b](../artifacts/tide%20chart.png) ![c](attachments/none.png)\n") {
+	if s := files["projects/tides/notes/Plan- A-B.md"]; !strings.HasSuffix(s, "![a](../artifacts/_CON.tide%20chart.png) ![b](../artifacts/_CON.tide%20chart.png) ![c](attachments/none.png)\n") {
 		t.Errorf("note:\n%s", s)
 	}
 	if s := files["projects/tides/handoffs/Resume.md"]; !strings.Contains(s, "next_action: \"Read \\\"it\\\"\\nall\"\n") || !strings.Contains(s, "  - \"projects/tides/notes/Plan- A-B.md (r1)\"\n") {
 		t.Errorf("handoff:\n%s", s)
 	}
-	if s := files["projects/tides/handoffs/Resume.md"]; !strings.Contains(s, "artifacts:\n  - \"projects/tides/artifacts/tide chart.png (r1)\"\n") {
+	if s := files["projects/tides/handoffs/Resume.md"]; !strings.Contains(s, "artifacts:\n  - \"projects/tides/artifacts/_CON.tide chart.png (r1)\"\n") {
 		t.Errorf("cited artifact:\n%s", s)
 	}
 	if s := files["projects/atlas/findings/Abroad.md"]; !strings.Contains(s, "  - \"projects/tides/notes/Plan- A-B.md (r1)\"\n  - \"Tides: Gone (deleted) (r1)\"\n") {
@@ -99,8 +101,24 @@ func TestWrite(t *testing.T) {
 	}
 	if len(c.Nodes) != 5 || c.Nodes[0].Type != "group" || c.Nodes[1].File != "projects/tides/notes/Plan- A-B.md" || c.Nodes[2].Text == nil || *c.Nodes[2].Text != "Gone" ||
 		c.Nodes[0].Text != nil || c.Nodes[1].Text != nil || c.Nodes[4].Type != "text" || c.Nodes[4].Text == nil || *c.Nodes[4].Text != "" ||
-		c.Nodes[3].File != "projects/tides/artifacts/tide chart.png" || c.Nodes[3].Height != 11 || len(c.Edges) != 1 || c.Edges[0].Color != "1" ||
+		c.Nodes[3].File != "projects/tides/artifacts/_CON.tide chart.png" || c.Nodes[3].Height != 11 || len(c.Edges) != 1 || c.Edges[0].Color != "1" ||
 		c.Edges[0].FromSide != "right" || c.Edges[0].ToSide != "" || c.Edges[0].ToEnd != "none" {
 		t.Errorf("canvas %+v", c)
+	}
+}
+
+func TestFileNames(t *testing.T) {
+	d := writer{names: map[string]bool{}}
+	title := strings.Repeat("🌊", 80)
+	for _, suffix := range []string{"", " (2)"} {
+		file := d.name("notes", title, ".canvas")
+		if len(path.Base(file)) > 255 || !utf8.ValidString(file) || !strings.HasSuffix(file, suffix+".canvas") {
+			t.Errorf("invalid file name %q", file)
+		}
+	}
+	for _, name := range []string{"CON", "prn.txt", "AuX.tar.gz", "NUL", "lpt9", "com1.backup", "COM³", "CONOUT$"} {
+		if file := d.name("notes", name, ".md"); file == "notes/"+name+".md" {
+			t.Errorf("reserved name %q", file)
+		}
 	}
 }
