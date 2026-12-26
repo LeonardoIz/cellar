@@ -315,17 +315,17 @@ var attachment = regexp.MustCompile(`\]\(attachments/[^()\s]+\)`)
 
 // node and edge are those of the JSON Canvas format, https://jsoncanvas.org.
 type node struct {
-	ID      string `json:"id"`
-	Type    string `json:"type"`
-	X       int    `json:"x"`
-	Y       int    `json:"y"`
-	Width   int    `json:"width"`
-	Height  int    `json:"height"`
-	Color   string `json:"color,omitempty"`
-	Text    string `json:"text,omitempty"`
-	Label   string `json:"label,omitempty"`
-	File    string `json:"file,omitempty"`
-	Subpath string `json:"subpath,omitempty"`
+	ID      string  `json:"id"`
+	Type    string  `json:"type"`
+	X       int     `json:"x"`
+	Y       int     `json:"y"`
+	Width   int     `json:"width"`
+	Height  int     `json:"height"`
+	Color   string  `json:"color,omitempty"`
+	Text    *string `json:"text,omitempty"`
+	Label   string  `json:"label,omitempty"`
+	File    string  `json:"file,omitempty"`
+	Subpath string  `json:"subpath,omitempty"`
 }
 
 type edge struct {
@@ -369,7 +369,7 @@ func canvas(o core.Object, files map[string]string) (string, error) {
 				n.Subpath = "#" + e.Section
 			}
 		default: // text, or a card or an image of something deleted
-			n.Type, n.Text = "text", cmp.Or(e.Text, titles[e.ObjectID])
+			n.Type, n.Text = "text", new(cmp.Or(e.Text, titles[e.ObjectID]))
 		}
 		nodes = append(nodes, n)
 	}
