@@ -272,12 +272,20 @@ func quote(v any) string {
 	return strings.TrimSpace(b.String())
 }
 
+func replacement(o core.Object, files map[string]string) string {
+	id := o.Fields[core.FieldReplacedBy]
+	return cmp.Or(files[id], id)
+}
+
 func markdown(o core.Object, files, byName map[string]string) string {
 	head := header{{"title", o.Title}, {"type", o.Type}, {"id", o.ID}, {"revision", o.Revision}, {"author", o.Author.Name}, {"updated", o.CreatedAt.Format(timeLayout)}}
 	for _, k := range []string{core.FieldDescription, "progress", "next_action", core.FieldStatus} {
 		if v := o.Fields[k]; v != "" {
 			head = append(head, field{k, v})
 		}
+	}
+	if v := replacement(o, files); v != "" {
+		head = append(head, field{core.FieldReplacedBy, v})
 	}
 	if len(o.References) > 0 {
 		refs := []string{}
@@ -389,6 +397,13 @@ func canvas(o core.Object, files map[string]string) (string, error) {
 	slices.SortStableFunc(nodes, func(a, b node) int {
 		return cmp.Compare(map[bool]int{true: 0, false: 1}[a.Type == "group"], map[bool]int{true: 0, false: 1}[b.Type == "group"])
 	})
-	b, err := json.MarshalIndent(map[string]any{"nodes": nodes, "edges": edges}, "", "\t")
+	board := map[string]any{"nodes": nodes, "edges": edges}
+	if status := o.Fields[core.FieldStatus]; status != "" {
+		board[core.FieldStatus] = status
+	}
+	if v := replacement(o, files); v != "" {
+		board[core.FieldReplacedBy] = v
+	}
+	b, err := json.MarshalIndent(board, "", "\t")
 	return string(b) + "\n", err
 }
