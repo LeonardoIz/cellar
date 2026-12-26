@@ -18,17 +18,19 @@ export function sections(body: string): string[] {
   const out: string[] = [];
   let fence = "";
   for (const line of body.split("\n")) {
-    const t = line.trimEnd();
-    const [, run, info] = t.match(/^ {0,3}(`{3,}|~{3,})(.*)$/) ?? [];
+    // [^] and not the dot, which stops at U+2028 and then tries every shorter run: a long one would freeze the page.
+    const [, run, info] = line.match(/^ {0,3}(`{3,}|~{3,})([^]*)$/) ?? [];
     if (fence) {
-      if (run?.startsWith(fence) && !info) fence = "";
+      if (run?.startsWith(fence) && /^[ \t\r]*$/.test(info)) fence = "";
     } else if (run && !(run[0] === "`" && info.includes("`"))) {
       fence = run;
     } else {
-      const m = t.match(/^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/);
+      const m = line.match(/^ {0,3}(#{1,6})(?:[ \t]+([^]*))?$/);
       if (!m) continue;
       let text = (m[2] ?? "").trim();
-      const closed = text.replace(/#+$/, "");
+      let end = text.length;
+      while (text[end - 1] === "#") end--;
+      const closed = text.slice(0, end);
       if (closed === "" || /[ \t]$/.test(closed)) text = closed.trim();
       if (text && !out.includes(text)) out.push(text);
     }
