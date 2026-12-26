@@ -1,7 +1,6 @@
 package bundle
 
 import (
-	"maps"
 	"path/filepath"
 	"testing"
 
@@ -44,21 +43,12 @@ func TestHistoricalEntriesSurviveExportAndImport(t *testing.T) {
 			t.Fatalf("%s: %+v %+v", o.Title, o.Fields, o.References)
 		}
 	}
-	importTwice := func(out string) {
-		t.Helper()
-		must(n.importDir(t, out, "copy", false))
-		before := n.counts(t)
-		must(n.importDir(t, out, "copy", false))
-		if after := n.counts(t); !maps.Equal(before, after) {
-			t.Fatalf("counts %v, then %v", before, after)
-		}
-	}
 
 	plain, b := export()
 	if b.Manifest.Version != Version040 || len(b.Manifest.External) != 0 {
 		t.Fatalf("manifest %+v", b.Manifest)
 	}
-	importTwice(plain)
+	n.importTwice(t, plain, "copy")
 	check(old.ID, next.ID)
 	check(board.ID, next.ID)
 
@@ -68,7 +58,7 @@ func TestHistoricalEntriesSurviveExportAndImport(t *testing.T) {
 	if b.Manifest.Version != Version040 || len(b.Manifest.External) != 1 {
 		t.Fatalf("manifest %+v", b.Manifest)
 	}
-	importTwice(out)
+	n.importTwice(t, out, "copy")
 	o := must(n.svc.GetObject(f.ctx, n.owner, "copy", n.localID(t, "object", old.ID), 0))
 	if id := n.localID(t, "object", away.ID); o.Fields[core.FieldReplacedBy] != id {
 		t.Fatalf("replaced by %+v, want %s", o.Fields, id)

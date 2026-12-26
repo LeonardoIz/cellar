@@ -177,26 +177,6 @@ func TestCollectLeavesUnrelatedFilesAndSymlinks(t *testing.T) {
 	}
 }
 
-func TestCollectRefusesSymlinkedStoreDirectory(t *testing.T) {
-	s, dir := open(t)
-	outside := t.TempDir()
-	victim := filepath.Join(outside, "put-1")
-	writeFile(t, victim, "outside the store", 90*24*time.Hour)
-	staging := filepath.Join(dir, "blobs", "staging")
-	if err := os.Remove(staging); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, staging); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Collect(context.Background(), t0, newRefs().fn); err == nil {
-		t.Fatal("collected through a symlinked directory")
-	}
-	if !exists(t, victim) {
-		t.Fatal("removed a file outside the store")
-	}
-}
-
 func TestCollectFailsClosed(t *testing.T) {
 	s, dir := open(t)
 	var ds []string

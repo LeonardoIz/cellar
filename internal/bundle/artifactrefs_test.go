@@ -1,7 +1,6 @@
 package bundle
 
 import (
-	"maps"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -38,22 +37,13 @@ func TestArtifactCitationsSurviveExportAndImport(t *testing.T) {
 			t.Fatalf("citations %q, want %q", got, want)
 		}
 	}
-	importTwice := func(g *target, out string) {
-		t.Helper()
-		must(g.importDir(t, out, "copy", false))
-		before := g.counts(t)
-		must(g.importDir(t, out, "copy", false))
-		if after := g.counts(t); !maps.Equal(before, after) {
-			t.Fatalf("counts %v, then %v", before, after)
-		}
-	}
 
 	early, b := export()
 	if b.Manifest.Version != Version040 {
 		t.Fatalf("version %d", b.Manifest.Version)
 	}
 	g := newTarget(t)
-	importTwice(g, early)
+	g.importTwice(t, early, "copy")
 	local := func(g *target, id string) string { return g.localID(t, "artifact", id) + " report.txt" }
 	check(g, local(g, f.art1.ID), local(g, f.art2.ID))
 
@@ -81,13 +71,13 @@ func TestArtifactCitationsSurviveExportAndImport(t *testing.T) {
 	}
 	late, _ := export()
 	n := newTarget(t)
-	importTwice(n, late)
+	n.importTwice(t, late, "copy")
 	check(n, f.art1.ID+" report.txt unavailable", local(n, f.art2.ID))
 	n.export(t, "copy")
 
 	// Where an earlier import brought the artifact, the citation keeps showing it.
 	h := newTarget(t)
 	must(h.importDir(t, early, "copy", false))
-	importTwice(h, late)
+	h.importTwice(t, late, "copy")
 	check(h, local(h, f.art1.ID), local(h, f.art2.ID))
 }

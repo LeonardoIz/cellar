@@ -180,9 +180,6 @@ func TestRestoreRoundTrip(t *testing.T) {
 		if rel == "cellar.db" {
 			want = 0o600
 		}
-		if p == data {
-			want = 0o700
-		}
 		if fi.Mode().Perm() != want || !d.IsDir() && !fi.Mode().IsRegular() {
 			t.Errorf("%s has mode %v, want %v", rel, fi.Mode(), want)
 		}

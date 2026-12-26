@@ -3,7 +3,6 @@ package bundle
 import (
 	"context"
 	"errors"
-	"maps"
 	"path/filepath"
 	"testing"
 
@@ -49,7 +48,7 @@ func TestExportsAProjectThatCitesAnother(t *testing.T) {
 		len(x) != 1 || x[0].ID != doc.ID || x[0].Project != "Alpha" || len(x[0].Revisions) != 1 {
 		t.Fatalf("external %+v, summary %+v", x, sum)
 	}
-	must(n.importDir(t, out, "plain", false))
+	n.importTwice(t, out, "plain")
 	if r := ref("plain", cites.ID); r.Title != "Cited" || r.Project != "Alpha" || r.ProjectSlug != "" || r.Section != "Part" || !r.Removed || !r.Purged || r.Outdated {
 		t.Fatalf("reference %+v", r)
 	}
@@ -61,12 +60,7 @@ func TestExportsAProjectThatCitesAnother(t *testing.T) {
 		t.Fatalf("projects %+v", got)
 	}
 
-	// Repeating it changes nothing, and a later bundle adds what was cited since.
-	before := n.counts(t)
-	must(n.importDir(t, out, "plain", false))
-	if after := n.counts(t); !maps.Equal(before, after) {
-		t.Fatalf("counts %v, then %v", before, after)
-	}
+	// A later bundle adds what was cited since.
 	must(g.svc.UpdateObject(f.ctx, f.owner, f.alpha.ID, doc.ID, "", 1, core.Draft{Title: "Cited again"}))
 	must(g.svc.UpdateObject(f.ctx, f.owner, "abroad", cites.ID, "", 1, core.Draft{Title: "Citing", References: []core.RefInput{{ObjectID: doc.ID}, {ObjectID: other.ID}}}))
 	out, sum = export(true)
