@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 die() { echo "image.sh: $*" >&2; exit 1; }
 # Moby BuildKit v0.35.2, pinned so the builder that produces the release is fixed.
 buildkit=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
-platforms="linux/amd64" # every release index carries exactly this; arm64 is not a release target
+platform="linux/amd64" # every release index carries exactly this; arm64 is not a release target
 revision=$(git rev-parse HEAD)
 
 # The single manifest digest in an OCI archive from `build`, and that manifest's config digest.
@@ -49,7 +49,7 @@ version)
 build)
   [ $# -eq 4 ] || die "usage: build ARCH VERSION OUT"
   arch=$2 version=$3 out=$4
-  [ "linux/$arch" = "$platforms" ] || die "only $platforms is supported"
+  [ "linux/$arch" = "$platform" ] || die "only $platform is supported"
   # Native only: RUN ct check and the trial must execute on the architecture they vouch for, never under emulation.
   [ "$(docker version -f '{{.Server.Arch}}')" = "$arch" ] || die "the Docker host is not $arch"
   builder=cellar-ci-$$
@@ -96,39 +96,30 @@ crane)
   ;;
 
 index)
-  [ $# -ge 4 ] && [ -n "$3" ] || die "usage: index REPO VERSION TAR"
-  repo=${2,,} version=$3 # image names must be lowercase
-  shift 3
+  [ $# -eq 4 ] && [ -n "$3" ] || die "usage: index REPO VERSION TAR"
+  repo=${2,,} version=$3 tar=$4 # image names must be lowercase
   # Only a definite "unknown" allows a push: an existing tag is immutable, and an outage or auth error is not absence.
   if out=$(crane manifest "$repo:$version" 2>&1); then die "$repo:$version already exists; versions are immutable"; fi
   grep -qE 'MANIFEST_UNKNOWN|NAME_UNKNOWN' <<<"$out" || die "cannot tell whether $repo:$version exists: $out"
-  # Check every archive before writing anything: one image per platform, each labelled with this version and commit,
-  # and together exactly $platforms.
-  want=() have=()
-  for tar in "$@"; do
-    got=$(tar -xOf "$tar" "blobs/sha256/$(config_of "$tar" | cut -d: -f2)" |
-      jq -r '"\(.os)/\(.architecture) \(.config.Labels["org.opencontainers.image.version"]) \(.config.Labels["org.opencontainers.image.revision"])"')
-    [ "${got#* }" = "$version $revision" ] || die "$tar is '$got', expected version $version at $revision"
-    want+=("$(manifest_of "$tar") ${got%% *}") have+=("${got%% *}")
-  done
-  [ "$(printf '%s\n' "${have[@]}" | sort | paste -sd' ')" = "$platforms" ] || die "archives are for '${have[*]}', expected '$platforms'"
+  # Check the archive before writing anything.
+  config=$(config_of "$tar")
+  got=$(tar -xOf "$tar" "blobs/sha256/${config#sha256:}" |
+    jq -r '"\(.os)/\(.architecture) \(.config.Labels["org.opencontainers.image.version"]) \(.config.Labels["org.opencontainers.image.revision"])"')
+  [ "$got" = "$platform $version $revision" ] || die "$tar is '$got', expected $platform $version $revision"
 
-  refs=()
-  for tar in "$@"; do
-    digest=$(manifest_of "$tar") layout=$(mktemp -d)
-    tar -xf "$tar" -C "$layout"
-    crane push "$layout" "$repo@$digest" >/dev/null
-    rm -rf "$layout"
-    refs+=(-m "$repo@$digest")
-  done
-  crane index append -t "$repo:$version" "${refs[@]}" >/dev/null
+  digest=$(manifest_of "$tar")
+  layout=$(mktemp -d)
+  trap 'rm -rf "$layout"' EXIT
+  tar -xf "$tar" -C "$layout"
+  crane push "$layout" "$repo@$digest" >/dev/null
+  crane index append -t "$repo:$version" -m "$repo@$digest" >/dev/null
 
-  # Verify what the registry now serves under the tag: an OCI index of exactly the checked manifests and platforms.
+  # Verify the registry serves exactly the checked manifest and platform under the tag.
   index=$(served "$repo:$version")
   jq -e '.mediaType == "application/vnd.oci.image.index.v1+json"' <<<"$index" >/dev/null || die "not an OCI index"
-  got=$(jq -r '.manifests[] | "\(.digest) \(.platform.os)/\(.platform.architecture)"' <<<"$index" | sort)
-  [ "$got" = "$(printf '%s\n' "${want[@]}" | sort)" ] || die "$repo:$version serves '$got', not the checked archives"
-  echo "$repo:$version is $(crane digest "$repo:$version"): $platforms at $revision"
+  got=$(jq -r '.manifests[] | "\(.digest) \(.platform.os)/\(.platform.architecture)"' <<<"$index")
+  [ "$got" = "$digest $platform" ] || die "$repo:$version serves '$got', expected $digest $platform"
+  echo "$repo:$version is $(crane digest "$repo:$version"): $platform at $revision"
   ;;
 
 latest)
