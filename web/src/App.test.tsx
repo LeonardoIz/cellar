@@ -3326,8 +3326,8 @@ test("an OIDC session enters without a token, writes over REST with the cookie o
   expect(await screen.findByRole("link", { name: "Sign in with SSO" })).toBeTruthy();
 });
 
-test("OIDC sign-out asks before dropping a draft, ends the server session, and a failure claims nothing", async () => {
-  oidc = { enabled: true, session: true, logout: json(403, { error: { code: "forbidden", message: "cross-origin request refused" } }) };
+async function oidcDraft(logout?: Promise<void> | Response) {
+  oidc = { enabled: true, session: true, logout };
   const user = userEvent.setup();
   atProject();
   render(<App />);
@@ -3336,6 +3336,11 @@ test("OIDC sign-out asks before dropping a draft, ends the server session, and a
   await openChange(user, /Tide gauge review/);
   await user.click(await screen.findByRole("button", { name: "Edit note" }));
   await user.type(screen.getByRole("textbox", { name: "Body" }), " draft");
+  return user;
+}
+
+test("OIDC sign-out asks before dropping a draft, ends the server session, and a failure claims nothing", async () => {
+  const user = await oidcDraft(json(403, { error: { code: "forbidden", message: "cross-origin request refused" } }));
   const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
   await signOutNow(user);
   expect(ask).toHaveBeenCalledTimes(1);
@@ -3398,15 +3403,7 @@ test("a status that is not Cellar's (proxy HTML, malformed JSON, a redirect) lea
 });
 
 test("an OIDC sign-out not confirmed by Cellar's 204 keeps the workspace and draft, and can be retried", async () => {
-  oidc = { enabled: true, session: true };
-  const user = userEvent.setup();
-  atProject();
-  render(<App />);
-  await signedInByOidc();
-  await liveReady();
-  await openChange(user, /Tide gauge review/);
-  await user.click(await screen.findByRole("button", { name: "Edit note" }));
-  await user.type(screen.getByRole("textbox", { name: "Body" }), " draft");
+  const user = await oidcDraft();
   vi.spyOn(window, "confirm").mockReturnValue(true);
   // A proxy's 404 or 200 page, or a 2xx with JSON, all look like success to a careless client.
   for (const res of [html(404), html(200), json(200, { ok: true }), new Response(null, { status: 202 }), new Response(null, { status: 205 })]) {
@@ -3445,15 +3442,7 @@ test("an OIDC sign-out not confirmed by Cellar's 204 keeps the workspace and dra
 });
 
 test("an OIDC sign-out with no answer is abandoned in time, reported unconfirmed, and keeps the draft for a retry", async () => {
-  oidc = { enabled: true, session: true, logout: new Promise<void>(() => {}) }; // never answers
-  const user = userEvent.setup();
-  atProject();
-  render(<App />);
-  await signedInByOidc();
-  await liveReady();
-  await openChange(user, /Tide gauge review/);
-  await user.click(await screen.findByRole("button", { name: "Edit note" }));
-  await user.type(screen.getByRole("textbox", { name: "Body" }), " draft");
+  const user = await oidcDraft(new Promise<void>(() => {}));
   vi.spyOn(window, "confirm").mockReturnValue(true);
 
   await openSettings(user, "Account");

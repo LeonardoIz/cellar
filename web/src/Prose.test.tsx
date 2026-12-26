@@ -1,22 +1,13 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { afterEach, expect, test } from "vitest";
 import { Markdown } from "./markdown";
-import { MarkdownField, Outline, readingTime } from "./Prose";
+import { Outline, readingTime } from "./Prose";
+import { box, Field } from "./testField";
 
 afterEach(cleanup);
 
-function Field({ initial = "" }: { initial?: string }) {
-  const [value, setValue] = useState(initial);
-  const [preview, setPreview] = useState(false);
-  return (
-    <MarkdownField value={value} onValue={setValue} preview={preview} onPreview={setPreview}>
-      <textarea aria-label="Body" value={value} onChange={(e) => setValue(e.target.value)} />
-    </MarkdownField>
-  );
-}
-const box = () => screen.getByRole("textbox", { name: "Body" }) as HTMLTextAreaElement;
 const select = (a: number, b: number) => box().setSelectionRange(a, b);
 
 test("toolbar buttons wrap the selection or insert a sample to type over", async () => {
