@@ -43,7 +43,7 @@ export function parsePath(path: string): Route | null {
   const [first, second, third] = parts;
   if (!first || (parts.length === 1 && first === "map")) return { page: "home" }; // the map was a page until it moved to Home
   if (first === "global") return { page: "global", entry: second ?? "", entryRev: second ? revNumber(third) : 0 };
-  if (first === "settings") return { page: "settings", tab: TABS.some(([t]) => t === second) ? (second as Tab) : second === "projects" ? "data" : "account" };
+  if (first === "settings") return { page: "settings", tab: TABS.some(([t]) => t === second) ? (second as Tab) : "account" };
   if (parts.length === 1 && first === "new-project") return { page: "new" };
   if (parts.length === 1 && first === "artifacts") return { page: "artifacts" };
   if (first !== "p" || !second) return null;
@@ -52,16 +52,4 @@ export function parsePath(path: string): Route | null {
   if (id === "artifact" && rev) return { page: "project", slug: second, section, artifact: rev, ...(revNumber(artifactRev) ? { artifactRev: revNumber(artifactRev) } : {}) };
   if (id && revNumber(rev)) return { page: "project", slug: second, section, selection: { objectId: id, revision: revNumber(rev) } };
   return { page: "project", slug: second, section };
-}
-
-// Addresses were fragments such as #/harbor-survey/documents until 0.1. Links saved then keep working: returns today's
-// address of one, or "" for any other fragment.
-export function fromFragment(hash: string) {
-  if (!hash.startsWith("#/")) return "";
-  const path = hash.slice(1);
-  const parts = path.split("/").filter(Boolean);
-  if (!parts.length) return "/";
-  // "settings", "global", "map" and "new-project" are valid project slugs too: a project address always named its section.
-  const place = ["settings", "global"].includes(parts[0]) || (["map", "new-project"].includes(parts[0]) && parts.length === 1);
-  return place && !SECTIONS.some(([s]) => s === parts[1]) ? path : `/p${path}`;
 }

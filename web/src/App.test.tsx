@@ -946,7 +946,7 @@ test("an earlier revision of a global entry is restored as a new one", async () 
   seedGlobal();
   globals[0].revs.push({ ...globals[0].revs.at(-1)!, title: "Search remotely" });
   const n = globals[0].revs.length;
-  history.replaceState(null, "", `/#/global/${GLOBAL_ID}/r1`);
+  history.replaceState(null, "", `/global/${GLOBAL_ID}/r1`);
   const user = await signIn();
   await user.click(await screen.findByRole("button", { name: "Restore this revision" }));
   expect(await screen.findByText(`r1 restored as r${n + 1}.`)).toBeTruthy();
@@ -1096,7 +1096,7 @@ const projectPane = () => screen.getByRole("region", { name: /Harbor survey|Pier
 
 test("the new project address works before the first project exists", async () => {
   projects = [];
-  history.replaceState(null, "", "/#/new-project");
+  history.replaceState(null, "", "/new-project");
   await signIn();
   await screen.findByRole("heading", { level: 1, name: "New project" });
   expect(screen.getByRole("form", { name: "New project" })).toBeTruthy();
@@ -1160,7 +1160,7 @@ const map = () => screen.getByRole("group", { name: "Workspace map" });
 
 test("Home is the landing page: spaces, where work stopped and what changed last, with the map beside the spaces", async () => {
   seedGlobal();
-  history.replaceState(null, "", "/#/"); // Home's own address; the helper would otherwise open the first project
+  history.replaceState(null, "", "/#home"); // Home's own address; the helper would otherwise open the first project
   const user = await signIn();
   expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeTruthy();
   expect(location.pathname).toBe("/");
@@ -1212,7 +1212,7 @@ test("Home is the landing page: spaces, where work stopped and what changed last
 test("the map draws every loaded item, zooms, and follows the space pointed at", async () => {
   byProject.p1 = { ...objects };
   for (let i = 0; i < 30; i++) byProject.p1[`n${i}`] = { id: `n${i}`, type: "document", revs: [rev(1, `Extra note ${i}`, { created_at: t(-1 - i) })] };
-  history.replaceState(null, "", "/#/map"); // the map's address, from when it was a page, leads Home
+  history.replaceState(null, "", "/map"); // the map's address, from when it was a page, leads Home
   const user = await signIn();
   const m = await waitFor(map);
   expect(location.pathname).toBe("/");
@@ -1251,7 +1251,7 @@ test("the map draws every loaded item, zooms, and follows the space pointed at",
 });
 
 test("Account turns the map off, and Home keeps its spaces", async () => {
-  history.replaceState(null, "", "/#/settings/account");
+  history.replaceState(null, "", "/settings/account");
   const user = await signIn();
   const choice = (await screen.findByRole("checkbox", { name: "Show the map beside the spaces" })) as HTMLInputElement;
   expect(choice.checked).toBe(true);
@@ -1275,7 +1275,7 @@ test("Home shows loading, empty and error states, retries, and follows live chan
   let fail = true;
   const real = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation(async (input, init) => (fail && String(input).endsWith("/api/v1/overview") ? json(500, { error: { code: "internal", message: "internal error" } }) : real(input, init)));
-  history.replaceState(null, "", "/#/"); // Home's own address; the helper would otherwise open the first project
+  history.replaceState(null, "", "/#home"); // Home's own address; the helper would otherwise open the first project
   const user = await signIn();
   expect((await screen.findAllByText(/^Could not load recent updates: internal error/)).length).toBe(1);
   fail = false;
@@ -1299,7 +1299,7 @@ test("Home shows loading, empty and error states, retries, and follows live chan
 
 test("global memory lists entries by kind and reads one at any revision, by address too", async () => {
   seedGlobal();
-  history.replaceState(null, "", `/#/global/${GLOBAL_ID}/r1`);
+  history.replaceState(null, "", `/global/${GLOBAL_ID}/r1`);
   const user = await signIn();
   expect(await screen.findByRole("heading", { level: 1, name: "Search locally first" })).toBeTruthy();
   expect(screen.getByText("r1 of r2")).toBeTruthy();
@@ -1318,7 +1318,7 @@ test("global memory lists entries by kind and reads one at any revision, by addr
   await user.click(screen.getByRole("button", { name: "Home" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeTruthy();
   cleanup();
-  history.replaceState(null, "", "/#/no-such-project/memory");
+  history.replaceState(null, "", "/p/no-such-project/memory");
   await signIn();
   expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeTruthy();
   await waitFor(() => expect(location.pathname).toBe("/"));
@@ -1328,7 +1328,7 @@ const globalPosts = () => calls.filter((c) => c.method === "POST" && c.path.star
 const globalPage = () => screen.getByRole("region", { name: "Global entry" });
 
 test("the owner creates a global entry with Edit and Preview, edits it in Read and Edit, and follows its history", async () => {
-  history.replaceState(null, "", "/#/global");
+  history.replaceState(null, "", "/global");
   const user = await signIn();
   expect(await screen.findByText(/access decides whether it reads or writes here/)).toBeTruthy();
   await user.click(await screen.findByRole("button", { name: "New" }));
@@ -1383,7 +1383,7 @@ test("the owner creates a global entry with Edit and Preview, edits it in Read a
 });
 
 test("a Global skill needs a name and when to use it, and shows both where agents and the owner look", async () => {
-  history.replaceState(null, "", "/#/global");
+  history.replaceState(null, "", "/global");
   const user = await signIn();
   await user.click(await screen.findByRole("button", { name: "New skill" }));
   const form = screen.getByRole("form", { name: "New global skill" });
@@ -1430,7 +1430,7 @@ test("a project keeps its own skills in Memory", async () => {
 
 test("a global entry goes to the trash, leaves the list and comes back", async () => {
   seedGlobal();
-  history.replaceState(null, "", `/#/global/${GLOBAL_ID}`);
+  history.replaceState(null, "", `/global/${GLOBAL_ID}`);
   const user = await signIn();
   await user.click(await within(await waitFor(globalPage)).findByRole("button", { name: "Delete…" }));
   const ask = screen.getByRole("alertdialog", { name: "Move Search locally first to the trash?" });
@@ -1474,7 +1474,7 @@ test("the account keeps the theme and the map: it takes this browser's first, an
 
 test("a global draft survives other pages, asks before it is dropped, and a concurrent revision stops the save", async () => {
   seedGlobal();
-  history.replaceState(null, "", `/#/global/${GLOBAL_ID}`);
+  history.replaceState(null, "", `/global/${GLOBAL_ID}`);
   const user = await signIn();
   await liveReady();
   await user.click(await within(globalPage()).findByRole("button", { name: "Edit" }));
@@ -1511,7 +1511,7 @@ test("a global draft survives other pages, asks before it is dropped, and a conc
 });
 
 test("Global leads to the connections, where a change of access elsewhere shows up", async () => {
-  history.replaceState(null, "", "/#/global");
+  history.replaceState(null, "", "/global");
   const user = await signIn();
   await user.click(await screen.findByRole("link", { name: "Manage access" }));
   expect(location.pathname).toBe("/settings/account");
@@ -1617,14 +1617,14 @@ test("starts on Documents, keeps memory apart without new requests, and follows 
 });
 
 test("an address opens its project, section and revision on load, and a refused Back keeps the draft and the address", async () => {
-  history.replaceState(null, "", "/#/pier-repairs/memory");
+  history.replaceState(null, "", "/p/pier-repairs/memory");
   const user = await signIn();
   expect(await screen.findByRole("heading", { level: 1, name: "Pier repairs" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Memory", current: "page" })).toBeTruthy();
   expect(await screen.findByRole("button", { name: /Pier 4 pilings show scour/ })).toBeTruthy();
   cleanup();
 
-  history.replaceState(null, "", "/#/harbor-survey/activity/report/r1");
+  history.replaceState(null, "", "/p/harbor-survey/activity/report/r1");
   const again = await signIn();
   expect(await within(await screen.findByRole("region", { name: "Revision detail" })).findByText("r1 of r2")).toBeTruthy();
   await again.click(within(detailPane()).getByRole("button", { name: "Activity" }));
@@ -4284,7 +4284,7 @@ test("a handoff is marked as done and reopened, keeping its content, and leaves 
 
 test("Home continues with the open handoff, not a newer finished one, and Memory lists it first", async () => {
   byProject.p1.closed = { id: "closed", type: "handoff", revs: [rev(1, "Already finished", { created_at: t(45), fields: { next_action: "None", status: "done" } })] };
-  history.replaceState(null, "", "/#/");
+  history.replaceState(null, "", "/#home");
   const user = await signIn();
   await screen.findByRole("heading", { level: 1, name: "Home" });
   const links = within(await within(home()).findByRole("region", { name: "Continue" })).getAllByRole("link");

@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { fromFragment, parsePath, toPath } from "./routes";
+import { parsePath, toPath } from "./routes";
 import { animate } from "./ui";
 
 const view = { page: "project" as const, projectId: "p1", section: "memory" as const, selection: null, artifact: "", tab: "account" as const, entry: "", entryRev: 0 };
@@ -18,7 +18,6 @@ test("addresses round-trip and anything malformed reads as no route or a safe de
   expect(parsePath("/%E0%A4%A")).toBeNull(); // malformed escape
   expect(parsePath("/nowhere")).toBeNull();
   expect(parsePath("/settings/nope")).toEqual({ page: "settings", tab: "account" });
-  expect(parsePath("/settings/projects")).toEqual({ page: "settings", tab: "data" }); // its name before rc.14
   expect(parsePath("/p/harbor-survey/elsewhere")).toEqual({ page: "project", slug: "harbor-survey", section: "documents" });
   expect(parsePath("/p/harbor-survey/documents/report/r0")).toEqual({ page: "project", slug: "harbor-survey", section: "documents" });
   for (const slug of ["settings", "new-project", "global", "map", "p"]) {
@@ -39,22 +38,6 @@ test("every page outside a project has its own address", () => {
   expect(parsePath(`/global/${id}/r2`)).toEqual({ page: "global", entry: id, entryRev: 2 });
   expect(parsePath(`/global/${id}/r0`)).toEqual({ page: "global", entry: id, entryRev: 0 });
   expect(parsePath("/global")).toEqual({ page: "global", entry: "", entryRev: 0 });
-});
-
-test("addresses saved while they were fragments still lead to their place", () => {
-  for (const [old, now] of [
-    ["#/", "/"],
-    ["#/map", "/map"],
-    ["#/global", "/global"],
-    ["#/global/id-1/r2", "/global/id-1/r2"],
-    ["#/global/memory", "/p/global/memory"], // a project named global
-    ["#/settings/account", "/settings/account"],
-    ["#/new-project", "/new-project"],
-    ["#/map/documents", "/p/map/documents"],
-    ["#/harbor-survey/documents/id-1/r3", "/p/harbor-survey/documents/id-1/r3"],
-    ["#section", ""],
-    ["", ""],
-  ]) expect(fromFragment(old)).toBe(now);
 });
 
 afterEach(() => {

@@ -8,7 +8,7 @@ import { Download, Projects } from "./Projects";
 import { Trash } from "./Trash";
 import { DOCS, ProjectPane, SECTIONS, type SectionName } from "./ProjectPane";
 import { Go } from "./Row";
-import { fromFragment, parsePath, START, TABS, toPath, type Page, type Route, type View } from "./routes";
+import { parsePath, START, TABS, toPath, type Page, type Route, type View } from "./routes";
 import { Clients, type Issued } from "./Clients";
 import { artifactSignIn, browser, Connect, connectRequest } from "./Connect";
 import { SemanticPanel, useSemantic } from "./Semantic";
@@ -60,14 +60,7 @@ function oidcErrorFromUrl() {
   return code === null ? "" : Object.hasOwn(OIDC_ERRORS, code) ? OIDC_ERRORS[code] : "SSO sign-in failed. Start it again.";
 }
 
-// Rewrites an address of before 0.1, a fragment, as today's path.
-function upgradeAddress() {
-  const path = fromFragment(location.hash);
-  if (path) history.replaceState(history.state, "", path);
-}
-
 export function App() {
-  useState(upgradeAddress); // before anything below reads the address
   const [session, setSession] = useState<Session | null>(null);
   const [notice, setNotice] = useState("");
   const [oidcError, setOidcError] = useState(oidcErrorFromUrl);
@@ -477,15 +470,13 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
   const showRef = useRef<(next: View, fromHistory?: boolean) => boolean>(() => false);
   useEffect(() => {
     const onPop = () => {
-      upgradeAddress(); // an old link pasted over this page
       if (location.pathname === shownPath.current) return;
       const next = resolve(parsePath(location.pathname), viewRef.current, projectsRef.current ?? null);
       if (!next || !showRef.current(next, true)) history.replaceState(history.state, "", shownPath.current);
-      else shownPath.current = location.pathname; // popstate and hashchange both report one move: the second must not repeat it
+      else shownPath.current = location.pathname;
     };
     addEventListener("popstate", onPop);
-    addEventListener("hashchange", onPop);
-    return () => (removeEventListener("popstate", onPop), removeEventListener("hashchange", onPop));
+    return () => removeEventListener("popstate", onPop);
   }, []);
 
   // Live updates only trigger reloads through the API. Notices arriving together are applied in one batch, so a

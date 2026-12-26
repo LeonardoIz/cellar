@@ -489,7 +489,7 @@ try {
   check(now.content === "Gauge G-7 drifts 9 mm per month." && now.revision === 3, "MCP current read");
   record("cited-vs-current", { ui: "Cited r1 / Current r3, compare shows 4 mm vs 9 mm", mcp_cited: cited.revision, mcp_current: now.revision });
 
-  // 8. Addresses: Back and Forward follow them, an old #/ link still opens its section, a bad one is ignored.
+  // 8. Addresses: Back and Forward follow them, a fragment stays in the page, an unknown project is ignored.
   await back(A.page);
   await open(A.page, FINDING);
   await A.page.goBack();
@@ -497,11 +497,18 @@ try {
   check(path(A.page) === `/p/${PROJECT}/memory`, `back address ${path(A.page)}`);
   await A.page.goForward();
   await A.page.getByRole("heading", { level: 1, name: FINDING }).waitFor();
-  await A.page.evaluate((p) => (location.hash = `#/${p}/activity`), PROJECT);
-  await sections(A.page).locator('button[aria-current="page"]', { hasText: "Activity" }).waitFor();
+  const entry = path(A.page);
+  await A.page.evaluate(() => (location.hash = "#home"));
+  await A.page.goBack();
+  check(path(A.page) === entry && (await A.page.getByRole("heading", { level: 1, name: FINDING }).isVisible()), "a fragment stays in the page");
+  await back(A.page);
+  await section(A.page, "Activity");
   await A.page.locator(".project section h2.day").first().waitFor();
-  await A.page.evaluate(() => (location.hash = "#/no-such-project/memory"));
-  await A.page.waitForFunction((p) => location.pathname === `/p/${p}/activity` && !location.hash, PROJECT);
+  await A.page.evaluate(() => {
+    history.pushState(null, "", "/p/no-such-project/memory");
+    dispatchEvent(new PopStateEvent("popstate"));
+  });
+  check(path(A.page) === `/p/${PROJECT}/activity`, `unknown project address ${path(A.page)}`);
   check((await sections(A.page).getByRole("button", { name: "Activity" }).getAttribute("aria-current")) === "page", "an unknown project address is ignored");
   const transitions = await A.page.evaluate(() => window.__transitions ?? 0);
   check(transitions > 5, `view transitions ${transitions}`);
@@ -518,7 +525,7 @@ try {
   await A.page.goForward();
   await A.page.getByRole("heading", { level: 1, name: FINDING }).waitFor();
   await back(A.page);
-  record("addresses", { home: "/", map_opens_entry: true, entry: "/p/<slug>/memory/<id>/r1", back_forward: true, old_fragment_link: "activity", unknown_project_restored: true, view_transitions: transitions });
+  record("addresses", { home: "/", map_opens_entry: true, entry: "/p/<slug>/memory/<id>/r1", back_forward: true, fragment_stays: true, unknown_project_restored: true, view_transitions: transitions });
 
   // 9. Favorites and folders, kept on this device by ID only, then a [[link]] between notes.
   await section(A.page, "Documents");
