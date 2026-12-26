@@ -73,7 +73,7 @@ type Canvas struct {
 // and to_side fixing the side it meets them at (empty: the nearest), from_end and
 // to_end its ends (empty: none and arrow);
 // artifact_id and revision naming an artifact revision of the same project on an
-// image; object_id, revision and optional section citing an object of the same
+// image; object_id, revision and optional section citing an object of any
 // project on a card. Revision 0 on input pins the current revision.
 type CanvasElement struct {
 	ID         string  `json:"id"`
