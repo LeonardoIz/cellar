@@ -1,5 +1,5 @@
-// Package webauth signs the owner into the web view with a username and password, through
-// an OpenID Connect provider, or both.
+// Package webauth signs the owner into the web view through OpenID Connect when configured.
+// Otherwise the owner can enable username and password sign-in.
 //
 // Each method is optional and owner-only: the configured username, or one issuer and
 // account, map to the owner. A successful login creates a short-lived server-side session

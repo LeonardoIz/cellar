@@ -1,6 +1,7 @@
 package webauth
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,10 +15,7 @@ func TestLoadConfig(t *testing.T) {
 	full := map[string]string{"CELLAR_PUBLIC_URL": "https://cellar.example/", "CELLAR_OIDC_ISSUER": "https://id.example/realms/x",
 		"CELLAR_OIDC_CLIENT_ID": "cellar", "CELLAR_OIDC_CLIENT_SECRET": "s", "CELLAR_OIDC_SUBJECT": "sub-1"}
 	with := func(k, v string) map[string]string {
-		m := map[string]string{}
-		for a, b := range full {
-			m[a] = b
-		}
+		m := maps.Clone(full)
 		m[k] = v
 		return m
 	}
