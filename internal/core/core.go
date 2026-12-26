@@ -366,10 +366,7 @@ func (s *Service) CreateProject(ctx context.Context, actor Principal, slug, name
 		return Project{}, err
 	}
 	name = strings.TrimSpace(name)
-	if err := validSlug(slug); err != nil {
-		return Project{}, err
-	}
-	if err := validName(name); err != nil {
+	if err := ValidateProject(slug, name); err != nil {
 		return Project{}, err
 	}
 	id, err := newID()
@@ -402,10 +399,7 @@ func (s *Service) UpdateProject(ctx context.Context, actor Principal, ref, slug,
 		return Project{}, err
 	}
 	name = strings.TrimSpace(name)
-	if err := validSlug(slug); err != nil {
-		return Project{}, err
-	}
-	if err := validName(name); err != nil {
+	if err := ValidateProject(slug, name); err != nil {
 		return Project{}, err
 	}
 	var p Project

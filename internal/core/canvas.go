@@ -371,16 +371,6 @@ func setCanvas(d *Draft, c Canvas) error {
 	return nil
 }
 
-// otherFields reports whether a canvas draft holds a field a canvas does not accept.
-func otherFields(fields map[string]string) bool {
-	for k := range fields {
-		if k != FieldCanvas && k != FieldStatus && k != FieldReplacedBy {
-			return true
-		}
-	}
-	return false
-}
-
 func (c Canvas) plainText() string {
 	var text []string
 	for _, e := range c.Elements {
@@ -401,7 +391,7 @@ func prepareCanvas(d *Draft) error {
 	if d.Type != TypeDocument && d.Type != TypeNote {
 		return fmt.Errorf("%w: only documents and notes can be canvases", ErrInvalid)
 	}
-	if otherFields(d.Fields) {
+	if len(textFields(d.Fields)) > 0 {
 		return fmt.Errorf("%w: a canvas accepts no other fields", ErrInvalid)
 	}
 	c, err := ParseCanvas(raw)
@@ -419,7 +409,7 @@ func validCanvasDraft(d Draft) error {
 	if err != nil {
 		return err
 	}
-	if otherFields(d.Fields) {
+	if len(textFields(d.Fields)) > 0 {
 		return fmt.Errorf("%w: a canvas accepts no other fields", ErrInvalid)
 	}
 	if d.Body != c.plainText() {
