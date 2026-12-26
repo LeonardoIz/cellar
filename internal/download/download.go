@@ -197,6 +197,8 @@ func (d *writer) text(file string, at time.Time, text string) error {
 	return err
 }
 
+var reservedName = regexp.MustCompile(`(?i)^(con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³]) *(?:\.|$)`)
+
 // name returns a free path in dir for title, safe on any system. ext is empty for a
 // filename that brings its own.
 func (d *writer) name(dir, title, ext string) string {
@@ -219,12 +221,22 @@ func (d *writer) name(dir, title, ext string) string {
 	if base == "" {
 		base = "untitled"
 	}
-	file := path.Join(dir, base+ext)
-	for n := 2; d.names[strings.ToLower(file)]; n++ {
-		file = path.Join(dir, fmt.Sprintf("%s (%d)%s", base, n, ext))
+	if reservedName.MatchString(base) {
+		base = "_" + base
 	}
-	d.names[strings.ToLower(file)] = true
-	return file
+	suffix := ""
+	for n := 2; ; n++ {
+		if limit := 255 - len(suffix) - len(ext); len(base) > limit {
+			base = strings.TrimRight(strings.ToValidUTF8(base[:limit], ""), " .")
+		}
+		file := path.Join(dir, base+suffix+ext)
+		key := strings.ToLower(file)
+		if !d.names[key] {
+			d.names[key] = true
+			return file
+		}
+		suffix = fmt.Sprintf(" (%d)", n)
+	}
 }
 
 type field struct {
