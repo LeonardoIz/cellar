@@ -3,7 +3,7 @@ import { p, type Api, type Artifact, type Change, type LogEntry, type SearchHit,
 import type { Selection } from "./Detail";
 import { deleteEntry, useDeleter, type Deletable, type Deleter } from "./Delete";
 import type { EditTarget } from "./Editor";
-import { family, fileSize, Icon as ArtIcon, Thumb, Uploader } from "./artifacts";
+import { family, fileSize, Thumb, Uploader } from "./artifacts";
 import { ContextPreview } from "./Memory";
 import { OutdatedCitations } from "./Outdated";
 import { SemanticToggle, type Semantic } from "./Semantic";
@@ -357,8 +357,8 @@ function Artifacts({ api, projectId, current, onOpenArtifact, onArtifactsChanged
         </select>
         <div className="segmented" role="group" aria-label="Layout">
           <Indicator />
-          <button className="link icon-button" aria-pressed={layout === "list"} aria-label="List" title="List" onClick={() => animate(() => setLayout("list"), { still: true })}><ArtIcon name="list" /></button>
-          <button className="link icon-button" aria-pressed={layout === "gallery"} aria-label="Gallery" title="Gallery" onClick={() => animate(() => setLayout("gallery"), { still: true })}><ArtIcon name="grid" /></button>
+          <button className="link icon-button" aria-pressed={layout === "list"} aria-label="List" title="List" onClick={() => animate(() => setLayout("list"), { still: true })}><Icon name="rows" /></button>
+          <button className="link icon-button" aria-pressed={layout === "gallery"} aria-label="Gallery" title="Gallery" onClick={() => animate(() => setLayout("gallery"), { still: true })}><Icon name="grid" /></button>
         </div>
         {filtered && <button className="link" onClick={() => (setText(""), setKind(""))}>Clear filters</button>}
       </div>
