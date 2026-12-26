@@ -3,6 +3,8 @@ package artifactops
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,7 +13,24 @@ import (
 	"github.com/LeonardoIz/cellar/internal/store"
 )
 
-// A cancelled or expired export stores nothing and stops its generator.
+// stagedContext is cancelled once an upload has written over 1 KiB under dir: for an export, in the middle of an object.
+type stagedContext struct {
+	context.Context
+	cancel context.CancelFunc
+	dir    string
+}
+
+func (c stagedContext) Err() error {
+	files, _ := filepath.Glob(filepath.Join(c.dir, "blobs", "staging", "put-*"))
+	for _, f := range files {
+		if st, err := os.Stat(f); err == nil && st.Size() > 1<<10 {
+			c.cancel()
+		}
+	}
+	return c.Context.Err()
+}
+
+// An export cancelled while it is generated stores nothing and stops its generator.
 func TestExportCancelled(t *testing.T) {
 	ctx := context.Background()
 	db, err := store.Open(ctx, t.TempDir())
@@ -19,7 +38,8 @@ func TestExportCancelled(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	bs, err := blobs.Open(t.TempDir())
+	dir := t.TempDir()
+	bs, err := blobs.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,10 +62,13 @@ func TestExportCancelled(t *testing.T) {
 		picks = append(picks, Pick{d.ID, 1})
 	}
 	cctx, cancel := context.WithCancel(ctx)
-	cancel()
-	_, err = export(cctx, arts, svc, owner, exportIn{Project: "c", Objects: picks, IdempotencyKey: "k"})
+	defer cancel()
+	_, err = export(stagedContext{cctx, cancel, dir}, arts, svc, owner, exportIn{Project: "c", Objects: picks, IdempotencyKey: "k"})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("want context.Canceled, got %v", err)
+	}
+	if list, err := arts.List(ctx, owner, "c"); err != nil || len(list) != 0 {
+		t.Fatalf("a cancelled export stored %+v %v", list, err)
 	}
 	// The key was not consumed: the same request succeeds afterwards.
 	ref, err := export(ctx, arts, svc, owner, exportIn{Project: "c", Objects: picks, IdempotencyKey: "k"})
