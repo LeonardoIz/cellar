@@ -41,7 +41,7 @@ test("translate moves group members with their group and clamps coordinates; res
   expect([r.width, r.height]).toEqual([M.MIN_SIZE, M.LIMITS.size]);
 });
 
-test("group wraps the members' bounds and ungrouping by removal frees them; connect refuses bad ends", () => {
+test("group wraps the members' bounds; connect refuses bad ends", () => {
   const els = [sticky("a", 0), sticky("b", 200), { id: "ar", kind: "arrow", from: "a", to: "b" } as El];
   const g = M.group(els, ["a", "b", "ar"])!;
   const grp = g.elements.find((e) => e.id === g.id)!;
