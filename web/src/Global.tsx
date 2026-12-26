@@ -5,7 +5,7 @@ import { GLOBAL } from "./graph";
 import { Go, Row } from "./Row";
 import { frontmatter, Markdown } from "./markdown";
 import { MarkdownField, Modes, Outline, readingTime, saveShortcut, TitleField, WritingHelp } from "./Prose";
-import { Back, dateTimeFormat, descriptionProblem, EarlierRevision, Icon, PAGES_HELP, WhenToUse, Loaded, NewMenu, message, textProblem, useLoad, typeIcon, useRefresh, When } from "./ui";
+import { Back, dateTimeFormat, descriptionProblem, EarlierRevision, Icon, PAGES_HELP, WhenToUse, Loaded, NewMenu, message, textProblem, useLoad, typeIcon, useRefresh, When, useMounted, useUnsavedWarning } from "./ui";
 
 const KINDS: [GlobalKind, string, string, string][] = [
   ["context", "Context", "Standing context and instructions every agent can start from.", "For every agent"],
@@ -322,26 +322,17 @@ function GlobalEditor({ api, base: initial, kind, latestRevision, onDirty, onSav
   const attempt = useRef<{ req: string; key: string } | null>(null);
   const saving = useRef(false);
   const latestReq = useRef(0);
-  const mounted = useRef(true);
+  const mounted = useMounted();
   const dirty = JSON.stringify(draft) !== JSON.stringify(fromEntry(base, draft.kind));
   const skill = draft.kind === "skill";
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
 
   useEffect(() => {
-    mounted.current = true;
     titleRef.current?.focus();
-    return () => {
-      mounted.current = false;
-      onDirty(false); // closed or replaced: App no longer guards it
-    };
+    return () => onDirty(false); // closed or replaced: App no longer guards it
   }, [onDirty]);
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  useUnsavedWarning(dirty);
 
   async function save(e: FormEvent) {
     e.preventDefault();

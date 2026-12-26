@@ -250,6 +250,26 @@ export function useRefresh(refresh: number, reload: () => void) {
   }, [refresh, reload]);
 }
 
+// Asks before the page is left while on.
+export function useUnsavedWarning(on: boolean) {
+  useEffect(() => {
+    if (!on) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [on]);
+}
+
+// False once the component is gone, so a late answer can be dropped.
+export function useMounted() {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true; // StrictMode runs cleanup then setup again on the same refs
+    return () => void (mounted.current = false);
+  }, []);
+  return mounted;
+}
+
 export function Loaded<T>({ state, what, empty, children }: { state: Load<T>; what: string; empty?: string; children: (d: T) => ReactNode }) {
   if (state.error) {
     return (
@@ -297,11 +317,7 @@ export function EarlierRevision({ current, restore, onRestored, onLatest, childr
   children?: ReactNode;
 }) {
   const [state, setState] = useState<{ step: "idle" | "busy" } | { step: "conflict"; text: string; current?: number } | { step: "error"; text: string }>({ step: "idle" });
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => void (mounted.current = false);
-  }, []);
+  const mounted = useMounted();
   async function run() {
     setState({ step: "busy" });
     try {

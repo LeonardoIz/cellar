@@ -8,7 +8,7 @@ import { Attachment } from "./media";
 import { Modes, Outline, readingTime } from "./Prose";
 import type { SectionName } from "./ProjectPane";
 import { linked, pinnedArtifacts, ReplacementPicker } from "./References";
-import { dateTimeFormat, describe, EarlierRevision, Loaded, message, NOUN, TypeTag, useLoad, useRefresh, WhenToUse } from "./ui";
+import { dateTimeFormat, describe, EarlierRevision, Loaded, message, NOUN, TypeTag, useLoad, useRefresh, WhenToUse, useMounted } from "./ui";
 
 // back: where the Back link returns, when this entry was opened from another entry's reference.
 // projectId and section: where it lives, when choosing it may leave the project shown.
@@ -263,11 +263,7 @@ type MarkProps = { api: Api; projectId: string; x: CellarObject; onSaved: (revis
 // Saves a new revision that changes only the fields.
 function useSaveFields({ api, projectId, x, onSaved }: MarkProps, key: string) {
   const [state, setState] = useState({ busy: false, error: "" });
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => void (mounted.current = false);
-  }, []);
+  const mounted = useMounted();
   async function save(fields: Record<string, string>) {
     setState({ busy: true, error: "" });
     try {
@@ -377,13 +373,7 @@ type UndoState =
 function Undo({ api, projectId, objectId, revs, onSelect, onChanged }: UndoProps) {
   const [state, setState] = useState<UndoState>({ step: "idle" });
   const confirmRef = useRef<HTMLDivElement>(null);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const mounted = useMounted();
   useEffect(() => {
     if (state.step === "confirm") confirmRef.current?.focus();
   }, [state.step]);

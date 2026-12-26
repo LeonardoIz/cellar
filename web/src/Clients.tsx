@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AccessField, LEVELS } from "./Access";
 import { ApiError, authStatus, type Access, type Api, type Client } from "./api";
-import { dateTimeFormat, Icon, Loaded, message, textProblem, useLoad, useRefresh, When } from "./ui";
+import { dateTimeFormat, Icon, Loaded, message, textProblem, useLoad, useRefresh, When, useMounted } from "./ui";
 
 type Load<T> = ReturnType<typeof useLoad<T>>;
 const when = (iso: string) => <time dateTime={iso}>{dateTimeFormat.format(new Date(iso))}</time>;
@@ -100,11 +100,7 @@ function NewClient(props: {
   const [busy, setBusy] = useState(false);
   const sending = useRef(false); // blocks a second submit before the disabled button renders
   const input = useRef<HTMLInputElement>(null);
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true; // StrictMode runs cleanup then setup again on the same refs
-    return () => void (live.current = false);
-  }, []);
+  const live = useMounted();
 
   const listNow = () => api<{ clients: Client[] }>("/clients").then((r) => r.clients, () => null);
 

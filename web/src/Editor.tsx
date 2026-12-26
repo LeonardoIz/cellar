@@ -3,7 +3,7 @@ import { ApiError, o, p, type Api, type ArtifactReference, type CellarObject, ty
 import { LinkTextarea } from "./LinkTextarea";
 import { MarkdownField, Modes, saveShortcut, TitleField, WritingHelp } from "./Prose";
 import { foreign, MAX_REFERENCES, pinnedArtifacts, ReferencePicker } from "./References";
-import { descriptionProblem, message, NOUN, PAGES_HELP, textProblem } from "./ui";
+import { descriptionProblem, message, NOUN, PAGES_HELP, textProblem, useMounted, useUnsavedWarning } from "./ui";
 
 export type ObjectType = "document" | "note" | "finding" | "decision" | "handoff" | "skill";
 // canvas: a new, empty canvas of that type (document shared, note private), created by NewCanvas instead of this editor.
@@ -97,7 +97,7 @@ export function Editor({ api, projectId, projectName, target, onDirty, latestRev
   const saving = useRef(false);
   const [uploading, setUploading] = useState(false);
   const latestReq = useRef(0); // only the newest load of the latest revision may update the conflict
-  const mounted = useRef(true);
+  const mounted = useMounted();
   // Every edited part counts: title, body, handoff fields and pinned references.
   const dirty = JSON.stringify(content(type, base, draft)) !== JSON.stringify(content(type, base, fromObject(base)));
   const noun = NOUN[type];
@@ -105,20 +105,9 @@ export function Editor({ api, projectId, projectName, target, onDirty, latestRev
   const skill = type === "skill";
   const long = type === "document" || type === "note" || skill; // the body is the content, not an optional detail
 
-  useEffect(() => {
-    mounted.current = true;
-    titleRef.current?.focus();
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  useEffect(() => titleRef.current?.focus(), []);
   useEffect(() => onDirty(dirty || uploading), [dirty, uploading, onDirty]);
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  useUnsavedWarning(dirty);
 
   // Mirrors the server's checks so most mistakes show before the request; the server still decides.
   function validate(): Errors {

@@ -12,7 +12,7 @@ import { fromFragment, parsePath, START, TABS, toPath, type Page, type Route, ty
 import { Clients, type Issued } from "./Clients";
 import { artifactSignIn, browser, Connect, connectRequest } from "./Connect";
 import { SemanticPanel, useSemantic } from "./Semantic";
-import { animate, Back, dateTimeFormat, Icon, Loaded, Logo, message, textProblem, useLoad } from "./ui";
+import { animate, Back, dateTimeFormat, Icon, Loaded, Logo, message, textProblem, useLoad, useMounted } from "./ui";
 import { Home, type HomeLinks } from "./Home";
 import { ArtifactsPage } from "./ArtifactsPage";
 import { GlobalMemory } from "./Global";
@@ -147,11 +147,7 @@ function SignIn({ connecting, notice, oidcError, resume, onSignedIn, onAuthLost 
   const [resumeError, setResumeError] = useState("");
   const autoResume = useRef(resume);
   const attempt = useRef(0); // bumped by every session check and submission: older results are ignored
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => void (mounted.current = false);
-  }, []);
+  const mounted = useMounted();
 
   async function continueSession(expiresAt: string) {
     const n = ++attempt.current;

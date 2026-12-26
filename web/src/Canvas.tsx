@@ -5,7 +5,7 @@ import * as M from "./canvasModel";
 import type { El } from "./canvasModel";
 import { PRIVACY, PrivacyChoice } from "./Editor";
 import { useAttach } from "./media";
-import { Loaded, message, textProblem, useLoad } from "./ui";
+import { Loaded, message, textProblem, useLoad, useMounted, useUnsavedWarning } from "./ui";
 
 type Props = {
   api: Api;
@@ -24,15 +24,11 @@ export function NewCanvas({ api, projectId, type: initial, onDirty, onSaved, onD
   const [status, setStatus] = useState<"idle" | "saving" | "uncertain">("idle");
   const input = useRef<HTMLInputElement>(null);
   const attempt = useRef<{ req: string; key: string } | null>(null);
-  const mounted = useRef(true);
+  const mounted = useMounted();
   const dirty = title.trim() !== "";
   const busy = status === "saving";
 
-  useEffect(() => {
-    mounted.current = true;
-    input.current?.focus();
-    return () => void (mounted.current = false);
-  }, []);
+  useEffect(() => input.current?.focus(), []);
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
 
   async function save(e: FormEvent) {
@@ -173,7 +169,7 @@ function Workbench({ api, projectId, projectName, initial, latestRevision, onDir
   const [picked, setPicked] = useState<Record<string, CardInfo>>({});
   const lastMerge = useRef<string | undefined>(undefined);
   const attempt = useRef<{ req: string; key: string } | null>(null);
-  const mounted = useRef(true);
+  const mounted = useMounted();
   const titleRef = useRef<HTMLInputElement>(null);
   const els = hist.present;
   const change = useMemo(() => M.diff(server.canvas.elements, els), [server, els]);
@@ -198,17 +194,8 @@ function Workbench({ api, projectId, projectName, initial, latestRevision, onDir
     });
   });
 
-  useEffect(() => {
-    mounted.current = true;
-    return () => void (mounted.current = false);
-  }, []);
   useEffect(() => onDirty(dirty || uploading), [dirty, uploading, onDirty]);
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  useUnsavedWarning(dirty);
 
   function edit(next: El[], merge?: string) {
     const merging = merge !== undefined && merge === lastMerge.current;

@@ -3,7 +3,7 @@ import { ApiError, p, type Api, type Artifact, type ArtifactPreview, type Grant 
 import { MAX_PREVIEW, RASTER, rasterImage, verifiedRaster } from "./CanvasBoard";
 import { Markdown } from "./markdown";
 import { Player } from "./media";
-import { message, timeFormat, useLoad } from "./ui";
+import { message, timeFormat, useLoad, useMounted, useUnsavedWarning } from "./ui";
 
 // Artifact bytes reach the application origin only as base64 inside JSON (/content). They are shown as React text,
 // a verified raster data URL, or static HTML inside a sandboxed, scriptless frame. Everything else is a download.
@@ -72,18 +72,9 @@ export function Uploader({ api, projectId, target, label, hint, onUploaded, onCo
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const attempt = useRef<{ file: File; target: string; key: string } | null>(null);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => void (mounted.current = false);
-  }, []);
+  const mounted = useMounted();
   const sending = up?.state === "sending";
-  useEffect(() => {
-    if (!sending) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    addEventListener("beforeunload", warn);
-    return () => removeEventListener("beforeunload", warn);
-  }, [sending]);
+  useUnsavedWarning(sending);
 
   async function send(file: File) {
     if (sending) return;
@@ -375,15 +366,6 @@ async function issueGrant(api: Api, projectId: string, a: Artifact, mode: Grant[
   const url = grantUrl(g);
   if (!url || g.revision !== a.revision) throw new Error("Cellar sent a link that does not point to the artifact origin, so it is not used.");
   return { url, mode, expires: Date.parse(g.expires_at) };
-}
-
-function useMounted() {
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => void (mounted.current = false);
-  }, []);
-  return mounted;
 }
 
 export function Download({ api, projectId, a, onNote }: { api: Api; projectId: string; a: Artifact; onNote: (text: string) => void }) {
