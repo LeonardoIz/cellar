@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -62,7 +61,7 @@ func withSkills(text string, skills []core.Skill) string {
 		}
 		line := fmt.Sprintf("\n- %s: %s", k.Name, desc)
 		rest := fmt.Sprintf("\n- %d more in skills.list", len(skills)-i)
-		if utf8.RuneCountInString(text+line+rest) > maxInstructions {
+		if len(text)+len(line)+len(rest) > maxInstructions {
 			return text + rest
 		}
 		text += line

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/LeonardoIz/cellar/internal/core"
 )
@@ -104,7 +103,7 @@ func TestSkillsOverMCP(t *testing.T) {
 		must(e.svc.CreateGlobal(e.ctx, e.owner, "", core.GlobalDraft{Kind: core.GlobalSkill, Title: fmt.Sprintf("Skill %02d", i), Description: strings.Repeat("ñu ", 300)}))
 	}
 	s := e.connect("Client A").InitializeResult().Instructions
-	if utf8.RuneCountInString(s) > 2000 || !strings.HasSuffix(s, "more in skills.list") {
-		t.Fatalf("%d: %s", utf8.RuneCountInString(s), s)
+	if len(s) > 2000 || !strings.HasSuffix(s, "more in skills.list") {
+		t.Fatalf("%d: %s", len(s), s)
 	}
 }
