@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -267,17 +266,9 @@ func (s *Service) mutateGlobal(ctx context.Context, actor Principal, idemKey str
 			}
 			sum := sha256.Sum256(b)
 			hash = sum[:]
-			var stored []byte
-			err = tx.QueryRowContext(ctx, `SELECT request_hash, entry_id, revision FROM global_idempotency WHERE principal_id = ? AND key = ?`,
-				actor.ID, idemKey).Scan(&stored, &id, &rev)
-			if err == nil {
-				if !bytes.Equal(stored, hash) {
-					return fmt.Errorf("%w: idempotency key was already used for a different request", ErrConflict)
-				}
-				replay = true
-				return nil
-			}
-			if !errors.Is(err, sql.ErrNoRows) {
+			replay, err = replayed(tx.QueryRowContext(ctx, `SELECT request_hash, entry_id, revision FROM global_idempotency WHERE principal_id = ? AND key = ?`,
+				actor.ID, idemKey), &id, &rev, hash)
+			if err != nil || replay {
 				return err
 			}
 		}

@@ -477,17 +477,9 @@ func (s *Service) mutate(ctx context.Context, actor Principal, projectRef, idemK
 			}
 			sum := sha256.Sum256(b)
 			hash = sum[:]
-			var stored []byte
-			err = tx.QueryRowContext(ctx, `SELECT request_hash, object_id, revision FROM idempotency WHERE principal_id = ? AND key = ?`,
-				actor.ID, idemKey).Scan(&stored, &id, &rev)
-			if err == nil {
-				if !bytes.Equal(stored, hash) {
-					return fmt.Errorf("%w: idempotency key was already used for a different request", ErrConflict)
-				}
-				replay = true
-				return nil
-			}
-			if !errors.Is(err, sql.ErrNoRows) {
+			replay, err = replayed(tx.QueryRowContext(ctx, `SELECT request_hash, object_id, revision FROM idempotency WHERE principal_id = ? AND key = ?`,
+				actor.ID, idemKey), &id, &rev, hash)
+			if err != nil || replay {
 				return err
 			}
 		}
@@ -510,6 +502,20 @@ func (s *Service) mutate(ctx context.Context, actor Principal, projectRef, idemK
 	}
 	// The write is committed: a deadline or cancellation must not turn it into a failure.
 	return s.GetObject(context.WithoutCancel(ctx), actor, projectRef, id, rev)
+}
+
+// replayed reads the result recorded under an idempotency key, if row has one, into id and rev.
+// The key must have been recorded with one of hashes.
+func replayed(row *sql.Row, id *string, rev *int, hashes ...[]byte) (bool, error) {
+	var stored []byte
+	err := row.Scan(&stored, id, rev)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err == nil && !slices.ContainsFunc(hashes, func(h []byte) bool { return bytes.Equal(stored, h) }) {
+		err = fmt.Errorf("%w: idempotency key was already used for a different request", ErrConflict)
+	}
+	return err == nil, err
 }
 
 func validIdemKey(key string) error {
