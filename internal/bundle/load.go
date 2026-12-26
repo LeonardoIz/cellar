@@ -553,9 +553,9 @@ func (l *loader) tree() error {
 // holding the cited section.
 func (l *loader) contents(objects map[string]*Object) error {
 	l.sections = map[Reference]bool{}
-	artifacts, byID := map[string]int{}, map[string][]ArtifactRevision{}
+	artifacts := map[string][]ArtifactRevision{}
 	for _, a := range l.b.Artifacts {
-		artifacts[a.ID], byID[a.ID] = len(a.Revisions), a.Revisions
+		artifacts[a.ID] = a.Revisions
 	}
 	for _, o := range l.b.Objects {
 		for _, r := range o.Revisions {
@@ -575,7 +575,7 @@ func (l *loader) contents(objects map[string]*Object) error {
 				cited[j] = core.ArtifactRefInput{ArtifactID: a.ArtifactID, Revision: a.Revision}
 				_, err := core.NormalizeArtifactInput(core.ArtifactInput{Filename: a.Filename})
 				// One that is not in the bundle was deleted at the source.
-				revs, ok := byID[a.ArtifactID]
+				revs, ok := artifacts[a.ArtifactID]
 				if !safeID(a.ArtifactID) || a.Revision < 1 || err != nil ||
 					ok && (a.Revision > len(revs) || revs[a.Revision-1].Filename != a.Filename) {
 					return bad("object %s revision %d artifact %d: not a revision of an artifact with that filename", o.ID, r.Revision, j+1)
@@ -594,7 +594,7 @@ func (l *loader) contents(objects map[string]*Object) error {
 						continue
 					}
 					// Artifacts in the trash or deleted for good are not exported: their images stay, unavailable.
-					if n, ok := artifacts[e.ArtifactID]; e.Revision < 1 || ok && e.Revision > n {
+					if revs, ok := artifacts[e.ArtifactID]; e.Revision < 1 || ok && e.Revision > len(revs) {
 						return bad("object %s revision %d: canvas image %q names an artifact revision that is not in the bundle", o.ID, r.Revision, e.ID)
 					}
 				}
