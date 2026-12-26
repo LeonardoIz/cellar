@@ -95,7 +95,7 @@ func (a *Artifacts) Page(ctx context.Context, actor Principal, projectRef, artif
 func NormalizePage(p ArtifactPage) (ArtifactPage, error) {
 	switch p.Visibility {
 	case PagePrivate, PageUnlisted:
-	case "public": // until 0.1 it was also listed on a front page
+	case "public": // Clients may retry an unlisted page change with this alias.
 		p.Visibility = PageUnlisted
 	default:
 		return ArtifactPage{}, fmt.Errorf("%w: visibility must be private or unlisted", ErrInvalid)
