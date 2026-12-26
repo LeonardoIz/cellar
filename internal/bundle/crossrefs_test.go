@@ -10,6 +10,20 @@ import (
 	"github.com/LeonardoIz/cellar/internal/store"
 )
 
+// A section that only the fences of 0.4.0 left outside code is still a valid citation in a bundle.
+func TestCitationsOfOldSectionsSurviveExportAndImport(t *testing.T) {
+	f := setup(t)
+	doc := must(f.svc.CreateObject(f.ctx, f.a, "alpha", "", core.Draft{Type: core.TypeDocument, Title: "Fenced", Body: "````\n```\n# Old\ntext\n````"}))
+	must(f.svc.CreateObject(f.ctx, f.a, "alpha", "", core.Draft{Type: core.TypeDocument, Title: "Citing", References: []core.RefInput{{ObjectID: doc.ID, Section: "Old"}}}))
+	out := filepath.Join(t.TempDir(), "bundle")
+	must(f.export(t, out, false))
+	g := newTarget(t)
+	must(g.importDir(t, out, "copy", false))
+	if s := must(g.svc.ReadSection(f.ctx, g.owner, "copy", g.localID(t, "object", doc.ID), 1, "Old")); s.Content != "text\n````" {
+		t.Fatalf("section %+v", s)
+	}
+}
+
 // A project travels without the entries of other projects that it cites: their citations keep
 // the title and the name of the project.
 func TestExportsAProjectThatCitesAnother(t *testing.T) {

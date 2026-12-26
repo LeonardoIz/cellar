@@ -81,6 +81,33 @@ func ObjectChunks(typ, title, body string, fields map[string]string) ([]Chunk, e
 	return nil, fmt.Errorf("%w: object needs more than %d passages", ErrInvalid, MaxObjectPassages)
 }
 
+// passageFence follows code fences as ChunkingVersion fixes it: any line that starts with the
+// three characters that opened a block closes it. Where that is not what fence finds, passages
+// split elsewhere than sections do, but they hold the same text and nothing cites them.
+type passageFence string
+
+func (f *passageFence) in(line string) bool {
+	t := strings.TrimSpace(line)
+	switch {
+	case *f != "":
+		if strings.HasPrefix(t, string(*f)) {
+			*f = ""
+		}
+	case strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~"):
+		*f = passageFence(t[:3])
+	default:
+		return false
+	}
+	return true
+}
+
+func (f *passageFence) heading(line string) (int, string) {
+	if f.in(line) {
+		return 0, ""
+	}
+	return heading(strings.TrimSpace(line))
+}
+
 type mdSection struct {
 	path string // heading path, already clipped
 	text string // heading line and content
@@ -96,7 +123,8 @@ func markdownSections(body string) []mdSection {
 	var stack []head
 	var secs []mdSection
 	cur := mdSection{}
-	start, fence := 0, ""
+	var code passageFence
+	start := 0
 	for i := 0; i <= len(body); {
 		end := strings.IndexByte(body[i:], '\n')
 		if end < 0 {
@@ -104,29 +132,19 @@ func markdownSections(body string) []mdSection {
 		} else {
 			end += i
 		}
-		t := strings.TrimSpace(body[i:end])
-		switch {
-		case fence != "":
-			if strings.HasPrefix(t, fence) {
-				fence = ""
+		if l, text := code.heading(body[i:end]); l > 0 {
+			cur.text = body[start:i]
+			secs = append(secs, cur)
+			for len(stack) > 0 && stack[len(stack)-1].level >= l {
+				stack = stack[:len(stack)-1]
 			}
-		case strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~"):
-			fence = t[:3]
-		default:
-			if l, text := heading(t); l > 0 {
-				cur.text = body[start:i]
-				secs = append(secs, cur)
-				for len(stack) > 0 && stack[len(stack)-1].level >= l {
-					stack = stack[:len(stack)-1]
-				}
-				h, _ := clip(text, headingRunes)
-				stack = append(stack, head{l, h})
-				names := make([]string, len(stack))
-				for k, s := range stack {
-					names[k] = s.text
-				}
-				cur, start = mdSection{path: strings.Join(names, " > ")}, i
+			h, _ := clip(text, headingRunes)
+			stack = append(stack, head{l, h})
+			names := make([]string, len(stack))
+			for k, s := range stack {
+				names[k] = s.text
 			}
+			cur, start = mdSection{path: strings.Join(names, " > ")}, i
 		}
 		i = end + 1
 	}
@@ -230,7 +248,8 @@ func cutPoint(s string) int {
 // block, up to its closing line or the end of the section when it is never closed.
 func markdownBlocks(s string) []string {
 	var blocks []string
-	start, fence := 0, ""
+	var code passageFence
+	start := 0
 	for i := 0; i <= len(s); {
 		end := strings.IndexByte(s[i:], '\n')
 		if end < 0 {
@@ -238,15 +257,7 @@ func markdownBlocks(s string) []string {
 		} else {
 			end += i
 		}
-		t := strings.TrimSpace(s[i:end])
-		switch {
-		case fence != "":
-			if strings.HasPrefix(t, fence) {
-				fence = ""
-			}
-		case strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~"):
-			fence = t[:3]
-		case t == "":
+		if line := s[i:end]; !code.in(line) && strings.TrimSpace(line) == "" {
 			if b := strings.TrimSpace(s[start:i]); b != "" {
 				blocks = append(blocks, b)
 			}
