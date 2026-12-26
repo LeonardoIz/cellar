@@ -41,7 +41,6 @@ type GeminiConfig struct {
 type Gemini struct {
 	key      string
 	endpoint string
-	model    string
 	profile  Profile
 	client   *http.Client
 }
@@ -76,7 +75,6 @@ func NewGemini(cfg GeminiConfig) (*Gemini, error) {
 	return &Gemini{
 		key:      cfg.APIKey,
 		endpoint: base + "/models/" + model + ":batchEmbedContents",
-		model:    model,
 		profile: Profile{Provider: geminiProvider, Endpoint: base, Model: model, Dimensions: dims,
 			RequestDimensions: true, Preprocessing: GeminiPreprocessing},
 		client: newClient(timeout),
@@ -134,7 +132,7 @@ func (g *Gemini) Embed(ctx context.Context, purpose Purpose, texts []string) ([]
 	}
 	reqs := make([]geminiRequest, len(texts))
 	for i, t := range texts {
-		reqs[i] = geminiRequest{Model: "models/" + g.model,
+		reqs[i] = geminiRequest{Model: "models/" + g.profile.Model,
 			Content: geminiContent{Parts: []geminiPart{{Text: geminiText(purpose, t)}}},
 			Config:  geminiConfig{OutputDimensionality: g.profile.Dimensions}}
 	}
