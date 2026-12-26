@@ -26,7 +26,7 @@ export const WRONG_KEY = "fake-wrong-key";
 
 // kind: "gemini" or "openai"; models: { name: dims }; key: the fake key the requests must carry.
 export function startEmbedder({ kind, host, key, models }) {
-  const p = { kind, host, requests: [], violations: [], held: [], holdRules: [], limits: [], waiters: [] };
+  const p = { kind, host, requests: [], violations: [], held: [], holdRules: [], limits: [] };
   const violation = (what) => p.violations.push(what);
 
   // Each request: { purpose, model, dims, texts } with Gemini's task prefixes removed.

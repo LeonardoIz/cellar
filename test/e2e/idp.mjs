@@ -1,4 +1,4 @@
-// Shared helpers for the OIDC-backed trials (oidc.mjs, artifacts.mjs): a disposable synthetic OpenID provider and a
+// Shared helpers for the loopback trials: a disposable synthetic OpenID provider and a
 // free loopback port probe. Every code, state, nonce, token and the ID token are passed to `secret` for redaction.
 import { createServer } from "node:http";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";

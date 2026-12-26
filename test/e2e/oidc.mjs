@@ -3,11 +3,11 @@
 // http://127.0.0.2 (another loopback host, so another site), and fresh headless Chromium contexts. Prints one JSON
 // evidence line per check and exits non-zero at the first failed check. Every secret, code, state and cookie value
 // stays in memory and is redacted from any output.
-import { spawn, execFileSync } from "node:child_process";
-import { createInterface } from "node:readline";
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { chromium } from "playwright-core";
+import { secrets, secret, redact, record, check, startServer, stopServer } from "./harness.mjs";
 import { startProvider, freePort, rnd } from "./idp.mjs";
 
 const work = process.argv[2];
@@ -18,15 +18,8 @@ const IDP_HOST = "127.0.0.2";
 const CLIENT_ID = "cellar-e2e";
 const SUBJECT = "owner-subject-e2e";
 
-const secrets = [];
-const secret = (v) => (secrets.push(v), v);
 const CLIENT_SECRET = secret(rnd()); // synthetic, generated per run, never written to disk
 const PASSWORD = secret(rnd());
-const redact = (s) => secrets.reduce((t, x) => t.split(x).join("[redacted]"), String(s));
-const record = (step, observed = {}) => console.log(redact(JSON.stringify({ step, ...observed })));
-function check(cond, what) {
-  if (!cond) throw new Error(`check failed: ${what}`);
-}
 
 const loopback = (u) => [APP_HOST, IDP_HOST].includes(new URL(u).hostname);
 const blocked = [];
@@ -34,26 +27,10 @@ const pageErrors = [];
 const serverLog = [];
 let server, browser, idp;
 
-async function startServer(env, addr) {
-  server = spawn(bin, ["serve", "-addr", addr, "-data", data], { env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env }, stdio: ["ignore", "ignore", "pipe"] });
-  const lines = createInterface({ input: server.stderr });
-  const listening = await new Promise((resolve, reject) => {
-    server.once("exit", (c) => reject(new Error(`server exited ${c}`)));
-    setTimeout(() => reject(new Error("server did not report its address within 10 s")), 10_000).unref();
-    lines.on("line", (l) => {
-      serverLog.push(l);
-      const m = l.match(/cellar listening"? addr=(127\.0\.0\.1:\d+).* oidc=(true|false)/);
-      if (m) resolve({ base: `http://${m[1]}`, oidc: m[2] === "true" });
-    });
-  });
-  server.removeAllListeners("exit");
-  return listening;
-}
-
-async function stopServer() {
-  if (!server || server.exitCode !== null) return;
-  server.kill("SIGTERM");
-  await new Promise((r) => (server.exitCode !== null ? r() : server.once("exit", r)));
+async function start(env, addr) {
+  const started = await startServer(bin, data, addr, env, serverLog, /cellar listening"? addr=(127\.0\.0\.1:\d+).* oidc=(true|false)/);
+  server = started.server;
+  return { base: `http://${started.match[1]}`, oidc: started.match[2] === "true" };
 }
 
 async function context(label) {
@@ -114,7 +91,7 @@ try {
 
   // 1. OIDC disabled: no OIDC link, both browser routes 404, the owner token works.
   {
-    const { base, oidc } = await startServer({}, `${APP_HOST}:0`);
+    const { base, oidc } = await start({}, `${APP_HOST}:0`);
     check(!oidc, "server started with OIDC off");
     const D = await context("disabled");
     await D.page.goto(base);
@@ -129,14 +106,14 @@ try {
     check((await sessionCookies(D.ctx)).length === 0, "token sign-in sets no cookie");
     record("disabled", { oidc_enabled: false, login_status: login, callback_status: callback, oidc_link: false, token_sign_in: "Live", cookies: 0 });
     await D.ctx.close();
-    await stopServer();
+    await stopServer(server);
   }
 
   idp = await startProvider({ host: IDP_HOST, clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, subject: SUBJECT, secret });
   const port = await freePort(APP_HOST);
   const base = `http://${APP_HOST}:${port}`;
   const oidcEnv = { CELLAR_PUBLIC_URL: base, CELLAR_OIDC_ISSUER: idp.issuer, CELLAR_OIDC_CLIENT_ID: CLIENT_ID, CELLAR_OIDC_CLIENT_SECRET: CLIENT_SECRET, CELLAR_OIDC_SUBJECT: SUBJECT, CELLAR_USERNAME: "harbor", CELLAR_PASSWORD: PASSWORD };
-  check((await startServer(oidcEnv, `${APP_HOST}:${port}`)).oidc, "server started with OIDC on");
+  check((await start(oidcEnv, `${APP_HOST}:${port}`)).oidc, "server started with OIDC on");
   const owner = async (method, path, body) => {
     const res = await fetch(`${base}/api/v1${path}`, { method, headers: { Authorization: `Bearer ${ownerToken}`, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body && JSON.stringify(body) });
     return { status: res.status, body: res.status === 204 ? null : await res.json() };
@@ -296,9 +273,9 @@ try {
   await W.ctx.close();
 
   // 10. Provider gone: restart Cellar (fresh discovery), the OIDC button reports it, and the token still works over REST.
-  await stopServer();
+  await stopServer(server);
   await idp.close();
-  check((await startServer(oidcEnv, `${APP_HOST}:${port}`)).oidc, "restart with OIDC on");
+  check((await start(oidcEnv, `${APP_HOST}:${port}`)).oidc, "restart with OIDC on");
   const U = await context("U");
   const uHops = redirects(U.page);
   await U.page.goto(base);
@@ -314,9 +291,9 @@ try {
 
   // 11. Without the SSO settings the same installation takes the configured username and password.
   {
-    await stopServer();
+    await stopServer(server);
     const { CELLAR_USERNAME, CELLAR_PASSWORD, CELLAR_PUBLIC_URL } = oidcEnv;
-    await startServer({ CELLAR_USERNAME, CELLAR_PASSWORD, CELLAR_PUBLIC_URL }, `${APP_HOST}:${port}`);
+    await start({ CELLAR_USERNAME, CELLAR_PASSWORD, CELLAR_PUBLIC_URL }, `${APP_HOST}:${port}`);
     const P = await context("P");
     await P.page.goto(base);
     await P.page.getByLabel("Username").fill("harbor");
@@ -346,6 +323,6 @@ try {
 } finally {
   await browser?.close().catch(() => {});
   await idp?.close().catch(() => {});
-  await stopServer().catch(() => {});
+  await stopServer(server).catch(() => {});
 }
 process.exit(failed ? 1 : 0);

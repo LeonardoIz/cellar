@@ -5,14 +5,12 @@
 // server is killed mid-indexing, restarted, given a new key while active, and restarted after disabling.
 // Prints one JSON evidence line per check and exits non-zero at the first failed check. Keys, tokens and private text
 // stay in memory and are redacted from any output; ports print as <ephemeral>.
-import { spawn, execFileSync } from "node:child_process";
-import { createInterface } from "node:readline";
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { lookup } from "node:dns/promises";
 import { chromium } from "playwright-core";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { secrets, secret, check, startServer, stopServer, mcpConnect, redact as hide } from "./harness.mjs";
 import { freePort, rnd } from "./idp.mjs";
 import { startEmbedder, WRONG_KEY } from "./embedders.mjs";
 
@@ -43,15 +41,10 @@ const PRIVATE = ["QUILL-7731-PRIVATE", "Orla Penhallow", "diver roster"];
 const MEANING = "marine organisms fouling";
 const WORDS = "waterline";
 
-const secrets = [];
-const secret = (v) => (secrets.push(v), v);
 const GEMINI_KEY = secret(`fake-gemini-${rnd()}`);
 const OPENAI_KEY = secret(`fake-openai-${rnd()}`);
-const redact = (s) => secrets.reduce((t, x) => t.split(x).join("[redacted]"), String(s)).replace(/(127\.0\.0\.\d):\d+/g, "$1:<ephemeral>");
+const redact = (s) => hide(s).replace(/(127\.0\.0\.\d):\d+/g, "$1:<ephemeral>");
 const record = (step, observed = {}) => console.log(redact(JSON.stringify({ step, ...observed })));
-function check(cond, what) {
-  if (!cond) throw new Error(`check failed: ${what}`);
-}
 // Fail with a diagnostic if a regression prevents the expected request from arriving.
 async function waitForRequest(request, what) {
   let timer;
@@ -82,46 +75,14 @@ const serverLog = [];
 const seen = []; // every MCP response text
 let server, browser, gem, oai, mcp, base, appPort;
 
-async function startServer() {
-  // Only what the server needs: no OIDC, artifact or other CELLAR_* variables from the caller's environment.
-  const env = { PATH: process.env.PATH, HOME: process.env.HOME };
-  server = spawn(bin, ["serve", "-addr", `${APP_HOST}:${appPort}`, "-data", data], { env, stdio: ["ignore", "ignore", "pipe"] });
-  const lines = createInterface({ input: server.stderr });
-  await new Promise((resolve, reject) => {
-    server.once("exit", (c) => reject(new Error(`server exited ${c}`)));
-    setTimeout(() => reject(new Error("server did not report its address within 10 s")), 10_000).unref();
-    lines.on("line", (l) => {
-      serverLog.push(l);
-      if (l.includes(`cellar listening`) && l.includes(`addr=${APP_HOST}:${appPort}`)) resolve();
-    });
-  });
-  server.removeAllListeners("exit");
+// Only what the server needs: no OIDC, artifact or other CELLAR_* variables from the caller's environment.
+async function start() {
+  ({ server } = await startServer(bin, data, `${APP_HOST}:${appPort}`, {}, serverLog, new RegExp(`cellar listening.*addr=${APP_HOST.replaceAll(".", "[.]")}:${appPort}`)));
 }
 
-async function stopServer(signal = "SIGTERM") {
-  if (!server || server.exitCode !== null || server.signalCode !== null) return;
-  const exited = new Promise((r) => server.once("exit", r));
-  server.kill(signal);
-  await exited;
-}
-
-async function mcpConnect(token) {
+async function connect(token) {
   await mcp?.close().catch(() => {});
-  const c = new Client({ name: "cellar-e2e", version: "1.0.0" });
-  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
-  mcp = {
-    async call(name, args) {
-      const r = await c.callTool({ name, arguments: args });
-      seen.push(r.content[0].text);
-      return { isError: !!r.isError, text: r.content[0].text };
-    },
-    async ok(name, args) {
-      const r = await this.call(name, args);
-      check(!r.isError, `${name}: ${redact(r.text).slice(0, 200)}`);
-      return JSON.parse(r.text);
-    },
-    close: () => c.close(),
-  };
+  mcp = await mcpConnect(base, token, seen);
 }
 
 let failed = false;
@@ -142,7 +103,7 @@ try {
   oai = await startEmbedder({ kind: "openai", host: OPENAI_HOST, key: OPENAI_KEY, models: { [OPENAI_MODEL]: 256 } });
   appPort = await freePort(APP_HOST);
   base = `http://${APP_HOST}:${appPort}`;
-  await startServer();
+  await start();
   check(gem.requests.length === 0 && oai.requests.length === 0, "startup contacted a provider");
   record("providers", { gemini: gem.base, openai_compatible: oai.base, requests_at_startup: 0 });
 
@@ -166,7 +127,7 @@ try {
   const note = await owner("POST", `/projects/${A.slug}/objects`, NOTE, 201);
   const { token: clientToken } = await owner("POST", "/clients", { name: "Pier agent", access: "projects" }, 201);
   secret(clientToken);
-  await mcpConnect(clientToken);
+  await connect(clientToken);
   const cite = [{ object_id: pier.id, revision: 1, section: "Observations" }];
   await mcp.ok("execute", { name: "findings.record", arguments: { project: A.slug, title: "Barnacle load on pilings 4 to 9 exceeds the design allowance", references: cite, idempotency_key: "e2e-sem-finding" } });
   await mcp.ok("execute", { name: "decisions.record", arguments: { project: A.slug, title: "Schedule piling cleaning before May", references: cite, idempotency_key: "e2e-sem-decision" } });
@@ -264,14 +225,14 @@ try {
   check(s1.state === "active" && s1.active === "gemini" && s1.generation >= 1 && s1.indexer.stored === 3 && !s1.indexer.idle, `mid-indexing status ${JSON.stringify(s1)}`);
   const firstPassages = gem.requests.filter((r) => r.purpose === "passage" && r.texts[0] !== SAMPLE);
   const storedTexts = firstPassages.slice(0, 3).flatMap((r) => r.texts);
-  await stopServer("SIGKILL");
+  await stopServer(server, "SIGKILL");
   held.release();
   record("interrupt", { activated_in_ui: true, held_request: 4, stored_before_kill: s1.indexer.stored, signal: "SIGKILL", generation: s1.generation });
 
   // 6. Restart: the stored profile resumes and only unfinished objects are sent.
   const mark1 = gem.requests.length;
-  await startServer();
-  await mcpConnect(clientToken);
+  await start();
+  await connect(clientToken);
   const s2 = await idle("indexing to finish after restart");
   const resumed = gem.since(mark1);
   const resumedTexts = resumed.flatMap((r) => r.texts);
@@ -386,9 +347,9 @@ try {
   check(u1.search_modes.join() === "fts5" && u2.results[0]?.object_id === pier.id, "local search with a refused key");
   await owner("PUT", "/semantic/profiles/openai-small", { ...oaiProfile, api_key: OPENAI_KEY }, 200);
   const s4 = await idle("idle pass with the new key");
-  await stopServer();
-  await startServer();
-  await mcpConnect(clientToken);
+  await stopServer(server);
+  await start();
+  await connect(clientToken);
   const s5 = await idle("idle pass after a restart");
   check([s4, s5].every((x) => x.state === "active" && x.active === "openai-small" && x.generation === s3.generation && x.indexer.stored === 0), `key change ${JSON.stringify(s5)}`);
   check(oai.requests.slice(om).every((r) => r.purpose !== "passage" || r.texts.every((t) => [MEANING, WORDS].includes(t))) && gem.requests.length === gm, "passages were sent again after a key change");
@@ -416,9 +377,9 @@ try {
   await page.getByText(/Searched on this server only/).waitFor();
   check((await status()).state === "disabled" && d1.results.length === 0 && [d1, d2, d3, d4, d5, d6].every((x) => x.search_modes.join() === "fts5"), "modes after disable");
   check(d2.results[0]?.object_id === pier.id && d4.results[0]?.object_id === pier.id && d6.results[0]?.object_id === ladder.id && d3.documents.length > 0, "local retrieval after disable");
-  await stopServer();
-  await startServer();
-  await mcpConnect(clientToken);
+  await stopServer(server);
+  await start();
+  await connect(clientToken);
   const s6 = await status();
   const d7 = await search(MEANING);
   const d8 = await mcp.ok("search", { project: A.slug, query: "ladder" });
@@ -445,7 +406,7 @@ try {
 } finally {
   await mcp?.close().catch(() => {});
   await browser?.close().catch(() => {});
-  await stopServer().catch(() => {});
+  await stopServer(server).catch(() => {});
   await gem?.close().catch(() => {});
   await oai?.close().catch(() => {});
 }

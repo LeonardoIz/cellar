@@ -4,14 +4,12 @@
 // session and a real MCP TypeScript SDK client. Prints one JSON evidence line per check and exits non-zero at the first
 // failed check. Tokens, cookies, grant URLs and payloads stay in memory; only sizes, digests and statuses are printed.
 // Grant expiry is covered by the deterministic clock tests in internal/delivery, not here.
-import { spawn, execFileSync } from "node:child_process";
-import { createInterface } from "node:readline";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright-core";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { secrets, secret, redact, record, check, startServer, stopServer, mcpConnect } from "./harness.mjs";
 import { startProvider, freePort, rnd } from "./idp.mjs";
 
 const work = process.argv[2];
@@ -26,14 +24,7 @@ const PROJECT = "tide-archive";
 const NOTE = { type: "note", title: "Private: dock access", body: "Gate code TIDE-4471-PRIVATE for Ilse Varga" };
 const PRIVATE = ["TIDE-4471-PRIVATE", "Ilse Varga", "dock access"];
 
-const secrets = [];
-const secret = (v) => (secrets.push(v), v);
 const CLIENT_SECRET = secret(rnd());
-const redact = (s) => secrets.reduce((t, x) => t.split(x).join("[redacted]"), String(s));
-const record = (step, observed = {}) => console.log(redact(JSON.stringify({ step, ...observed })));
-function check(cond, what) {
-  if (!cond) throw new Error(`check failed: ${what}`);
-}
 const sha256 = (b) => createHash("sha256").update(b).digest("hex");
 
 const loopback = (u) => [APP_HOST, IDP_HOST, ART_HOST].includes(new URL(u).hostname);
@@ -43,26 +34,11 @@ const serverLog = [];
 const seen = []; // every MCP response text, checked for private content
 let server, browser, idp, clientSDK;
 
-async function startServer(env, addr) {
-  server = spawn(bin, ["serve", "-addr", addr, "-data", data], { env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env }, stdio: ["ignore", "ignore", "pipe"] });
-  const lines = createInterface({ input: server.stderr });
-  const listening = await new Promise((resolve, reject) => {
-    server.once("exit", (c) => reject(new Error(`server exited ${c}`)));
-    setTimeout(() => reject(new Error("server did not report its address within 10 s")), 10_000).unref();
-    lines.on("line", (l) => {
-      serverLog.push(l);
-      const m = l.match(/cellar listening"? addr=(127\.0\.0\.1:\d+).* oidc=(true|false).* artifact_addr=(\S+) artifact_origin=(\S+)/);
-      if (m) resolve({ addr: m[1], oidc: m[2] === "true", artAddr: m[3], artOrigin: m[4] });
-    });
-  });
-  server.removeAllListeners("exit");
-  return listening;
-}
-
-async function stopServer() {
-  if (!server || server.exitCode !== null) return;
-  server.kill("SIGTERM");
-  await new Promise((r) => (server.exitCode !== null ? r() : server.once("exit", r)));
+async function start(env, addr) {
+  const started = await startServer(bin, data, addr, env, serverLog, /cellar listening"? addr=(127\.0\.0\.1:\d+).* oidc=(true|false).* artifact_addr=(\S+) artifact_origin=(\S+)/);
+  server = started.server;
+  const [, at, oidc, artAddr, artOrigin] = started.match;
+  return { addr: at, oidc: oidc === "true", artAddr, artOrigin };
 }
 
 let failed = false;
@@ -78,7 +54,7 @@ try {
   const [appPort, artPort] = [await freePort(APP_HOST), await freePort(ART_HOST)];
   const base = `http://${APP_HOST}:${appPort}`;
   const art = `http://${ART_HOST}:${artPort}`;
-  const up = await startServer({ CELLAR_PUBLIC_URL: base, CELLAR_ARTIFACT_PUBLIC_URL: art, CELLAR_ARTIFACT_ADDR: `${ART_HOST}:${artPort}`,
+  const up = await start({ CELLAR_PUBLIC_URL: base, CELLAR_ARTIFACT_PUBLIC_URL: art, CELLAR_ARTIFACT_ADDR: `${ART_HOST}:${artPort}`,
     CELLAR_OIDC_ISSUER: idp.issuer, CELLAR_OIDC_CLIENT_ID: CLIENT_ID, CELLAR_OIDC_CLIENT_SECRET: CLIENT_SECRET, CELLAR_OIDC_SUBJECT: SUBJECT }, `${APP_HOST}:${appPort}`);
   check(up.oidc && up.addr === `${APP_HOST}:${appPort}` && up.artAddr === `${ART_HOST}:${artPort}` && up.artOrigin === art, `listeners ${JSON.stringify(up)}`);
   record("listeners", { app: "127.0.0.1:<ephemeral>", artifact: "127.0.0.3:<ephemeral>", oidc: true });
@@ -259,20 +235,9 @@ try {
   record("ui-static-html", { sandbox: "", live_elements: 0, requests_while_rendering: 0, title_unchanged: true });
 
   // 7. MCP: export pinned revisions above 1 MiB, get back only a reference, then redeem an exact grant.
-  clientSDK = new Client({ name: "cellar-e2e", version: "1.0.0" });
-  await clientSDK.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${clientToken}` } } }));
-  const mcp = {
-    async call(name, args) {
-      const r = await clientSDK.callTool({ name: "execute", arguments: { name, arguments: args } });
-      seen.push(r.content[0].text);
-      return { isError: !!r.isError, text: r.content[0].text };
-    },
-    async ok(name, args) {
-      const r = await this.call(name, args);
-      check(!r.isError, `${name}: ${redact(r.text).slice(0, 200)}`);
-      return JSON.parse(r.text);
-    },
-  };
+  clientSDK = await mcpConnect(base, clientToken, seen);
+  const execute = (name, args) => ["execute", { name, arguments: args }];
+  const mcp = { call: (name, args) => clientSDK.call(...execute(name, args)), ok: (name, args) => clientSDK.ok(...execute(name, args)) };
   const picks = docs.map((d) => ({ object_id: d.id, revision: 1 }));
   const exportArgs = { project: PROJECT, objects: picks, idempotency_key: "e2e-export-1" };
   const first = await mcp.call("artifacts.export", exportArgs);
@@ -451,6 +416,6 @@ try {
   await clientSDK?.close().catch(() => {});
   await browser?.close().catch(() => {});
   await idp?.close().catch(() => {});
-  await stopServer().catch(() => {});
+  await stopServer(server).catch(() => {});
 }
 process.exit(failed ? 1 : 0);
