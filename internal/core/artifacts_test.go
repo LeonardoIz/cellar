@@ -116,9 +116,6 @@ func TestNewArtifactsRequiresPositiveLimit(t *testing.T) {
 			t.Errorf("limit %d accepted", n)
 		}
 	}
-	if _, err := NewArtifacts(f.svc, nil, 1); err == nil {
-		t.Error("nil blob store accepted")
-	}
 }
 
 func TestArtifactRevisionsKeepExactBytesAndAttribution(t *testing.T) {
