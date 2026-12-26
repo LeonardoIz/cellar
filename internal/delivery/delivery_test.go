@@ -260,8 +260,9 @@ func TestAccessIsCheckedAtIssueAndRedemption(t *testing.T) {
 	if w := f.do(http.MethodGet, revoked.URL); w.Code != http.StatusNotFound {
 		t.Fatalf("after client revocation = %d", w.Code)
 	}
-	if w := f.do(http.MethodGet, revoked.URL); w.Code != http.StatusNotFound {
-		t.Errorf("a grant refused once stays dropped, got %d", w.Code)
+	token := strings.TrimPrefix(revoked.URL, origin+"/g/")
+	if _, ok := f.d.lookup(token); ok {
+		t.Error("grant retained after client revocation")
 	}
 }
 
