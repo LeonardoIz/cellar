@@ -175,6 +175,10 @@ export const plainLine = (s: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+export function slugify(name: string) {
+  return name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 64).replace(/^-+|-+$/g, "");
+}
+
 // "+ New" and what it can create here.
 export function NewMenu({ items }: { items: { label: string; hint: string; icon: IconName; onNew: () => void }[] }) {
   const [open, setOpen] = useState(false);

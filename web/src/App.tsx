@@ -12,7 +12,7 @@ import { fromFragment, parsePath, START, TABS, toPath, type Page, type Route, ty
 import { Clients, type Issued } from "./Clients";
 import { artifactSignIn, browser, Connect, connectRequest } from "./Connect";
 import { SemanticPanel, useSemantic } from "./Semantic";
-import { animate, Back, dateTimeFormat, Icon, Loaded, Logo, message, textProblem, useLoad, useMounted } from "./ui";
+import { animate, Back, dateTimeFormat, Icon, Loaded, Logo, message, slugify, textProblem, useLoad, useMounted } from "./ui";
 import { Home, type HomeLinks } from "./Home";
 import { ArtifactsPage } from "./ArtifactsPage";
 import { GlobalMemory } from "./Global";
@@ -1236,10 +1236,6 @@ function MapChoice() {
 
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-export function slugify(name: string) {
-  return name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 64).replace(/^-+|-+$/g, "");
-}
 
 // Mirrors the server rules in internal/core so most mistakes show before the request; the server still decides.
 export function slugProblem(slug: string) {

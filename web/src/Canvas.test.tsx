@@ -368,6 +368,19 @@ test("a card may cite an entry of another project and names it", async () => {
   expect(posts[0].body.upsert![0]).toMatchObject({ kind: "card", object_id: "scour", revision: 2 });
 });
 
+test("an export is named after the title, without accents, or canvas when nothing of it can be kept", async () => {
+  Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  for (const title of ["Revisión del muelle", "¡¿"]) {
+    canvas = obj([a], { title });
+    const { user } = await open();
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(screen.getByRole("menuitem", { name: "JSON data" }));
+    cleanup();
+  }
+  expect(click.mock.contexts.map((x) => (x as HTMLAnchorElement).download)).toEqual(["revision-del-muelle.json", "canvas.json"]);
+});
+
 test("a card that cites a handoff calls it a handoff", async () => {
   await open();
   const clip = clipboard();
