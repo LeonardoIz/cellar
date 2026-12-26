@@ -144,7 +144,7 @@ func plainExcerpt(body string, n int) string {
 	}
 	for line := range strings.Lines(body) {
 		t := strings.TrimSpace(line)
-		if code.in(t) { // without its indentation, to drop the code in lists too
+		if code.in(line) {
 			leading = false
 			continue
 		}

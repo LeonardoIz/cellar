@@ -1144,42 +1144,57 @@ func sectionUnder(body, name string, heading func(line string) (int, string)) (s
 }
 
 // fence follows the fenced code blocks of a Markdown text line by line, as CommonMark
-// delimits them. It holds the opening fence of the block it is in, or nothing.
-type fence string
+// delimits them. It holds the opening fence of the block it is in, or nothing. Lists are not
+// followed: a fence opens at any indentation, as those in list items do.
+type fence struct {
+	run    string
+	indent int
+}
 
 // in reports whether line belongs to a block, whose fences do too.
 func (f *fence) in(line string) bool {
-	t := strings.Trim(line, " \t\r\n")
+	t := strings.TrimRight(strings.TrimLeft(line, " \t"), " \t\r\n")
 	var run string
-	if t != "" && (t[0] == '`' || t[0] == '~') && !indented(line) {
+	if t != "" && (t[0] == '`' || t[0] == '~') {
 		run = t[:len(t)-len(strings.TrimLeft(t, t[:1]))]
 	}
 	info := t[len(run):]
-	if *f != "" {
-		if info == "" && strings.HasPrefix(run, string(*f)) {
-			*f = ""
+	if f.run != "" {
+		// Both fences are within three columns of the text of their list item.
+		if info == "" && strings.HasPrefix(run, f.run) && indentation(line) <= f.indent+3 {
+			*f = fence{}
 		}
 		return true
 	}
 	if len(run) < 3 || run[0] == '`' && strings.Contains(info, "`") {
 		return false
 	}
-	*f = fence(run)
+	*f = fence{run, indentation(line)}
 	return true
 }
 
 // heading is heading for a line that may be code.
 func (f *fence) heading(line string) (int, string) {
-	if f.in(line) || indented(line) {
+	if f.in(line) || indentation(line) > 3 {
 		return 0, ""
 	}
 	return heading(strings.Trim(line, " \t\r\n"))
 }
 
-// indented reports whether line starts with four columns of space, too many for a fence or heading.
-func indented(line string) bool {
-	rest := strings.TrimLeft(line, " ")
-	return len(line)-len(rest) > 3 || strings.HasPrefix(rest, "\t")
+// indentation returns the columns of space line starts with.
+func indentation(line string) int {
+	n := 0
+	for _, c := range line {
+		switch c {
+		case ' ':
+			n++
+		case '\t':
+			n += 4 - n%4
+		default:
+			return n
+		}
+	}
+	return n
 }
 
 // heading returns the level and text of an ATX heading line, or 0.
