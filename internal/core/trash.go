@@ -549,8 +549,8 @@ func (s *Service) Revert(ctx context.Context, actor Principal, id int64) error {
 			_, err = s.renameTx(ctx, tx, actor, p, e.Before["slug"], e.Before["name"])
 			return err
 		case e.Action == LogPage:
-			_, err := s.setPageTx(ctx, tx, actor, e.ProjectID, e.ArtifactID,
-				ArtifactPage{Visibility: e.Before["visibility"], Title: e.Before["title"], Description: e.Before["description"]})
+			old := ArtifactPage{Visibility: e.Before["visibility"], Title: e.Before["title"], Description: e.Before["description"]}
+			_, err := s.setPageTx(ctx, tx, actor, e.ProjectID, e.ArtifactID, old.change())
 			return err
 		case e.ArtifactID != "":
 			_, err := s.restoreTx(ctx, tx, actor, e.ArtifactID)

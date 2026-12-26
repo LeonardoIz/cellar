@@ -183,14 +183,15 @@ func (t Ticket) Store(ctx context.Context, r io.Reader) (Stored, error) {
 
 // setPage applies c, if it changes anything, and returns the page.
 func (u *Uploads) setPage(ctx context.Context, p core.Principal, project, artifactID string, c pageChange) (Page, error) {
-	g, err := u.arts.Page(ctx, p, project, artifactID)
+	var g core.ArtifactPage
+	var err error
+	if c == (pageChange{}) {
+		g, err = u.arts.Page(ctx, p, project, artifactID)
+	} else {
+		g, err = u.arts.ChangePage(ctx, p, project, artifactID, core.PageChange(c))
+	}
 	if err != nil {
 		return Page{}, err
-	}
-	if c != (pageChange{}) {
-		if g, err = u.arts.SetPage(ctx, p, project, artifactID, core.PageChange(c).Apply(g)); err != nil {
-			return Page{}, err
-		}
 	}
 	out := Page{Visibility: g.Visibility, Title: g.Title, Description: g.Description}
 	if u.grants != nil {

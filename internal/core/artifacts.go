@@ -257,11 +257,7 @@ func (a *Artifacts) write(ctx context.Context, actor Principal, projectRef, arti
 			return err
 		}
 		if in.Page != (PageChange{}) {
-			page, err := readPage(ctx, tx, id)
-			if err != nil {
-				return err
-			}
-			if _, err := a.svc.setPageTx(ctx, tx, actor, p.ID, id, in.Page.Apply(page)); err != nil {
+			if _, err := a.svc.setPageTx(ctx, tx, actor, p.ID, id, in.Page); err != nil {
 				return err
 			}
 		}
