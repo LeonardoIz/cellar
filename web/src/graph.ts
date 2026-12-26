@@ -5,7 +5,7 @@ import type { Overview, OverviewEdge, OverviewNode, Project } from "./api";
 export const GLOBAL_GROUP = "global";
 export const COLORS = 5; // project tints --g0…--g4 in styles.css; global memory uses --gg
 
-export type Group = { id: string; label: string; color: number | "global"; total: number; nodes: OverviewNode[] };
+export type Group = { id: string; label: string; color: number | "global"; nodes: OverviewNode[] };
 export type Point = { id: string; group: Group; node?: OverviewNode; x: number; y: number; r: number }; // no node: the group's hub
 export type Link = { from: string; to: string; kind: "member" | OverviewEdge["kind"] };
 export type Graph = { points: Point[]; links: Link[] };
@@ -16,10 +16,10 @@ export function groupOverview(ov: Overview, projects: Project[]): Group[] {
   const groups: Group[] = [];
   projects.forEach((p, i) => {
     const mine = nodes.filter((n) => n.kind !== "global" && n.project_id === p.id);
-    if (mine.length) groups.push({ id: p.id, label: p.name, color: i % COLORS, total: mine.length, nodes: mine });
+    if (mine.length) groups.push({ id: p.id, label: p.name, color: i % COLORS, nodes: mine });
   });
   const global = nodes.filter((n) => n.kind === "global");
-  if (global.length) groups.push({ id: GLOBAL_GROUP, label: "Global", color: "global", total: global.length, nodes: global });
+  if (global.length) groups.push({ id: GLOBAL_GROUP, label: "Global", color: "global", nodes: global });
   return groups;
 }
 

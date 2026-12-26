@@ -92,11 +92,8 @@ const ICONS = {
   lock: <><rect x="3" y="7" width="10" height="7" rx="1.5" /><path d="M5 7V5a3 3 0 0 1 6 0v2" /></>,
   edit: <path d="m2 14 3.5-.8L14 4.5 11.5 2 3 10.5Z M10 3.5 12.5 6" />,
   chevron: <path d="m4 6 4 4 4-4" />,
-  command: <><rect x="2" y="3" width="12" height="10" rx="2" /><path d="m5 6.5 2 1.5-2 1.5M8.5 10H11" /></>,
   star: <path d="m8 2 1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5Z" />,
-  open: <path d="M5 11 11 5M6 5h5v5" />,
   expand: <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />,
-  plug: <path d="M6 2v3m4-3v3M4.5 5h7v2.5a3.5 3.5 0 0 1-7 0ZM8 11v3" />,
   settings: <><circle cx="10.5" cy="4.5" r="2" /><circle cx="5.5" cy="11.5" r="2" /><path d="M1.5 4.5h7M12.5 4.5h2M1.5 11.5h2M7.5 11.5h7" /></>,
   finding: <path d="M5.5 10.8a4.5 4.5 0 1 1 5 0v1.4h-5ZM6.5 14.5h3" />,
   handoff: <path d="M3 14.5v-12M3 3h9l-2 3 2 3H3" />,
@@ -170,7 +167,6 @@ export const plainLine = (s: string) =>
   s
     .replace(/!?\[([^\]]*)\]\([^)\s]*\)?/g, "$1")
     .replace(/(^|\s)(#{1,6}|[-*+>]|\||:?-{3,}:?|`{3,}\S*)(?=\s|$)/g, " ")
-    .replace(/(^|\s)(\||:?-{3,}:?)(?=\s|$)/g, " ")
     .replace(/\*\*|`/g, "")
     .replace(/\s+/g, " ")
     .trim();

@@ -110,7 +110,7 @@ export function Attachment({ api, projectId, src, alt, onOpen }: { api: Api; pro
 
 // ---------- Attaching ----------
 
-export type AttachTarget = { api: Api; projectId: string; projectName: string; isPrivate: boolean; place?: "canvas"; onUploading?: (busy: boolean) => void; disabled?: boolean; onOpen?: (id: string, revision: number) => void };
+export type AttachTarget = { api: Api; projectId: string; projectName: string; isPrivate: boolean; place?: "canvas"; onUploading?: (busy: boolean) => void; disabled?: boolean };
 type Item = { file: File; key: string; kind?: Kind; problem?: string; state: "waiting" | "sending" | "done" | "failed"; error?: string };
 
 // The Markdown for an uploaded file, pinned to its bytes. Brackets in the name are escaped, the name is percent-encoded.
