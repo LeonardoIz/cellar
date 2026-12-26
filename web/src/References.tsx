@@ -13,17 +13,30 @@ const artifactKey = (a: Pick<ArtifactReference, "artifact_id" | "cited_revision"
 export const pinnedArtifacts = (list: ArtifactReference[] | undefined) =>
   list?.length ? { artifacts: list.map((a) => ({ artifact_id: a.artifact_id, revision: a.cited_revision })) } : {};
 
+// The columns of space line starts with.
+function indentation(line: string) {
+  let n = 0;
+  for (const c of line) {
+    if (c === " ") n++;
+    else if (c === "\t") n += 4 - (n % 4);
+    else break;
+  }
+  return n;
+}
+
 // Mirrors section() in internal/core/objects.go: ATX headings outside code fences as CommonMark delimits them, first match wins.
 export function sections(body: string): string[] {
   const out: string[] = [];
   let fence = "";
+  let opened = 0;
   for (const line of body.split("\n")) {
     // [^] and not the dot, which stops at U+2028 and then tries every shorter run: a long one would freeze the page.
-    const [, run, info] = line.match(/^ {0,3}(`{3,}|~{3,})([^]*)$/) ?? [];
+    const [, run, info] = line.match(/^[ \t]*(`{3,}|~{3,})([^]*)$/) ?? [];
     if (fence) {
-      if (run?.startsWith(fence) && /^[ \t\r]*$/.test(info)) fence = "";
+      if (run?.startsWith(fence) && /^[ \t\r]*$/.test(info) && indentation(line) <= opened + 3) fence = "";
     } else if (run && !(run[0] === "`" && info.includes("`"))) {
       fence = run;
+      opened = indentation(line);
     } else {
       const m = line.match(/^ {0,3}(#{1,6})(?:[ \t]+([^]*))?$/);
       if (!m) continue;
