@@ -194,66 +194,47 @@ const (
 	maxPage     = 200
 )
 
-// ListPage returns one page of a project's objects and the ID to continue after, if any.
-func ListPage(ctx context.Context, svc *core.Service, p core.Principal, project string, opt core.ListOptions) ([]core.Change, string, error) {
-	if opt.Limit == 0 {
-		opt.Limit = defaultPage
+func page[T any](limit int, fetch func(int) ([]T, error), cursor func(T) string) ([]T, string, error) {
+	if limit == 0 {
+		limit = defaultPage
 	}
-	if opt.Limit < 1 || opt.Limit > maxPage {
+	if limit < 1 || limit > maxPage {
 		return nil, "", fmt.Errorf("%w: limit must be 1 to %d", core.ErrInvalid, maxPage)
 	}
-	n := opt.Limit
-	opt.Limit++ // one extra row tells whether another page exists
-	list, err := svc.ListObjectsPage(ctx, p, project, opt)
-	if len(list) <= n {
+	list, err := fetch(limit + 1) // one extra row tells whether another page exists
+	if len(list) <= limit {
 		return list, "", err
 	}
-	return list[:n], list[n-1].ObjectID, err
+	return list[:limit], cursor(list[limit-1]), err
+}
+
+// ListPage returns one page of a project's objects and the ID to continue after, if any.
+func ListPage(ctx context.Context, svc *core.Service, p core.Principal, project string, opt core.ListOptions) ([]core.Change, string, error) {
+	return page(opt.Limit, func(n int) ([]core.Change, error) {
+		opt.Limit = n
+		return svc.ListObjectsPage(ctx, p, project, opt)
+	}, func(c core.Change) string { return c.ObjectID })
 }
 
 // Citations returns one page of the entries that cite an object and the ID to continue after, if any.
 func Citations(ctx context.Context, svc *core.Service, p core.Principal, project, objectID, after string, limit int) ([]core.Citation, string, error) {
-	if limit == 0 {
-		limit = defaultPage
-	}
-	if limit < 1 || limit > maxPage {
-		return nil, "", fmt.Errorf("%w: limit must be 1 to %d", core.ErrInvalid, maxPage)
-	}
-	list, err := svc.Citations(ctx, p, project, objectID, after, limit+1)
-	if len(list) <= limit {
-		return list, "", err
-	}
-	return list[:limit], list[limit-1].ObjectID, err
+	return page(limit, func(n int) ([]core.Citation, error) {
+		return svc.Citations(ctx, p, project, objectID, after, n)
+	}, func(c core.Citation) string { return c.ObjectID })
 }
 
 // ArtifactCitations is Citations for an artifact.
 func ArtifactCitations(ctx context.Context, svc *core.Service, p core.Principal, project, artifactID, after string, limit int) ([]core.Citation, string, error) {
-	if limit == 0 {
-		limit = defaultPage
-	}
-	if limit < 1 || limit > maxPage {
-		return nil, "", fmt.Errorf("%w: limit must be 1 to %d", core.ErrInvalid, maxPage)
-	}
-	list, err := svc.ArtifactCitations(ctx, p, project, artifactID, after, limit+1)
-	if len(list) <= limit {
-		return list, "", err
-	}
-	return list[:limit], list[limit-1].ObjectID, err
+	return page(limit, func(n int) ([]core.Citation, error) {
+		return svc.ArtifactCitations(ctx, p, project, artifactID, after, n)
+	}, func(c core.Citation) string { return c.ObjectID })
 }
 
 // OutdatedCitations is Citations for a project's outdated citations; the cursor names a reference.
 func OutdatedCitations(ctx context.Context, svc *core.Service, p core.Principal, project, after string, limit int) ([]core.OutdatedCitation, string, error) {
-	if limit == 0 {
-		limit = defaultPage
-	}
-	if limit < 1 || limit > maxPage {
-		return nil, "", fmt.Errorf("%w: limit must be 1 to %d", core.ErrInvalid, maxPage)
-	}
-	list, err := svc.OutdatedCitations(ctx, p, project, after, limit+1)
-	if len(list) <= limit {
-		return list, "", err
-	}
-	return list[:limit], list[limit-1].Cursor(), err
+	return page(limit, func(n int) ([]core.OutdatedCitation, error) {
+		return svc.OutdatedCitations(ctx, p, project, after, n)
+	}, core.OutdatedCitation.Cursor)
 }
 
 // update revises an object of one of types, starting from revision expected so a retry
