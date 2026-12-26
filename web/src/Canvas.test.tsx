@@ -128,6 +128,15 @@ test("a keyboard multi-selection groups, connects and deletes; a deleted end tak
 });
 const canvasEls = () => [...document.querySelectorAll<SVGGElement>(".cv-el")];
 
+function panBackground(svg: HTMLElement) {
+  const scene = svg.querySelector(".cv-scene")!;
+  const before = scene.getAttribute("transform");
+  fireEvent.pointerDown(svg, { pointerId: 2, pointerType: "mouse", button: 0, clientX: 0, clientY: 0 });
+  fireEvent.pointerMove(svg, { pointerId: 2, clientX: 100, clientY: 0 });
+  fireEvent.pointerUp(svg, { pointerId: 2 });
+  expect(scene.getAttribute("transform")).not.toBe(before);
+}
+
 test("pointer drags move the selection as one undo step and pan the background", async () => {
   const { user } = await open();
   const svg = screen.getByRole("group", { name: "Board, 2 elements" });
@@ -136,9 +145,7 @@ test("pointer drags move the selection as one undo step and pan the background",
   fireEvent.pointerMove(svg, { pointerId: 1, clientX: 30, clientY: 50 });
   fireEvent.pointerMove(svg, { pointerId: 1, clientX: 60, clientY: 90 });
   fireEvent.pointerUp(svg, { pointerId: 1 });
-  fireEvent.pointerDown(svg, { pointerId: 2, pointerType: "mouse", button: 0, clientX: 0, clientY: 0 });
-  fireEvent.pointerMove(svg, { pointerId: 2, clientX: 100, clientY: 0 });
-  fireEvent.pointerUp(svg, { pointerId: 2 });
+  panBackground(svg);
   await save(user);
   await screen.findByText("Saved as r2.");
   const moved = posts[0].body.upsert![0];
@@ -274,6 +281,7 @@ test("the read-only view pans, zooms and exports, but offers no editing", async 
   expect(screen.queryByRole("button", { name: "Add text" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   expect(el("a").getAttribute("tabindex")).toBeNull();
+  panBackground(svg);
   const zoom = document.querySelector(".zoom-level")!;
   const fitted = zoom.textContent;
   await user.click(screen.getByRole("button", { name: "Zoom in" }));
