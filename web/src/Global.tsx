@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { DeleteButton, deleteGlobal, useDeleter, type Deletable } from "./Delete";
 import { ApiError, type Api, type GlobalEntry, type GlobalKind, type GlobalSummary } from "./api";
+import { GLOBAL } from "./graph";
 import { Go, Row } from "./Row";
 import { frontmatter, Markdown } from "./markdown";
 import { MarkdownField, Modes, Outline, readingTime, saveShortcut, TitleField, WritingHelp } from "./Prose";
@@ -12,7 +13,6 @@ const KINDS: [GlobalKind, string, string, string][] = [
   ["decision", "Decisions", "Choices that hold across projects, and why.", "What and why"],
   ["finding", "Findings", "What is known, with the evidence it rests on.", "With evidence"],
 ];
-const LABEL: Record<GlobalKind, string> = { context: "Context", decision: "Decision", finding: "Finding", skill: "Skill" };
 const ACTION: Record<string, string> = { create: "created", update: "updated", remove: "deleted", restore: "restored" };
 const MAX_BODY = 256 * 1024;
 const entryPath = (id: string, rest = "") => `/global/entries/${encodeURIComponent(id)}${rest}`;
@@ -98,7 +98,7 @@ function GlobalList(props: Props) {
     <section className="global" aria-labelledby="global-title">
       <div className="top head">
         <h1 id="global-title" ref={heading} tabIndex={-1}>Global</h1>
-        <NewMenu items={KINDS.map(([kind, , , hint]) => ({ label: LABEL[kind], hint, icon: typeIcon(kind), onNew: () => setCreating(kind) }))} />
+        <NewMenu items={KINDS.map(([kind, , , hint]) => ({ label: GLOBAL[kind], hint, icon: typeIcon(kind), onNew: () => setCreating(kind) }))} />
       </div>
       <Scope {...props} />
       <Loaded state={entries} what="global entries">
@@ -113,7 +113,7 @@ function GlobalList(props: Props) {
                   <section key={kind} className="group" aria-labelledby={`global-${kind}`}>
                     <div className="cap">
                       <h2 id={`global-${kind}`}>{title}</h2>
-                      <button className="link cap-action" onClick={() => setCreating(kind)}><Icon name="add" />New {LABEL[kind].toLowerCase()}</button>
+                      <button className="link cap-action" onClick={() => setCreating(kind)}><Icon name="add" />New {GLOBAL[kind].toLowerCase()}</button>
                     </div>
                     {mine.length ? <ul className="docs">{mine.map(row)}</ul> : <p className="muted line-empty">{text}</p>}
                   </section>
@@ -182,7 +182,7 @@ function GlobalDetail(props: Props & { flash: { current: string } }) {
                   )}
                 </div>
                 <div className="meta">
-                  <span className={`tag tag-${e.kind}`}>{LABEL[e.kind] ?? e.kind}</span>
+                  <span className={`tag tag-${e.kind}`}>{GLOBAL[e.kind] ?? e.kind}</span>
                   <span>{e.author.name}</span>
                   <time dateTime={e.created_at}>{dateTimeFormat.format(new Date(e.created_at))}</time>
                   <span>r{e.revision} of r{e.current_revision}</span>
@@ -413,7 +413,7 @@ function GlobalEditor({ api, base: initial, kind, latestRevision, onDirty, onSav
   }
 
   const busy = status.step === "saving";
-  const noun = LABEL[draft.kind].toLowerCase();
+  const noun = GLOBAL[draft.kind].toLowerCase();
   const heading = base ? `Edit ${noun}` : `New global ${noun}`;
   return (
     <form className="editor doc" aria-label={heading} noValidate onSubmit={save} onKeyDown={saveShortcut}>

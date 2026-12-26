@@ -10,8 +10,8 @@ export function describe(c: Pick<Change, "action" | "revision" | "undoes" | "rem
 // A shared document and a private note are both a Note: privacy is chosen once, at creation, and shown as a lock.
 export const NOUN: Record<string, string> = { document: "note", note: "note", finding: "finding", decision: "decision", handoff: "handoff", skill: "skill" };
 
-const LABEL: Record<string, string> = { document: "Note", note: "Private note", finding: "Finding", decision: "Decision", handoff: "Handoff", skill: "Skill" };
-const CANVAS: Record<string, string> = { document: "Canvas", note: "Private canvas" };
+export const LABEL: Record<string, string> = { document: "Note", note: "Private note", finding: "Finding", decision: "Decision", handoff: "Handoff", skill: "Skill" };
+export const CANVAS: Record<string, string> = { document: "Canvas", note: "Private canvas" };
 
 // quiet: where the place already says the type, only privacy stays visible; assistive tech still hears the rest.
 export function TypeTag({ type, format, quiet }: { type: string; format?: string; quiet?: boolean }) {
