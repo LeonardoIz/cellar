@@ -182,13 +182,13 @@ func TestPrepareAndRevalidateSemanticWork(t *testing.T) {
 	for i, c := range cs2 {
 		txts[i] = c.Text
 	}
-	if missing := must(f.svc.UncachedPassages(f.ctx, tk, txts)); !equalInts(missing, 1) {
+	if missing := must(f.svc.UncachedPassages(f.ctx, tk, txts)); !slices.Equal(missing, []int{1}) {
 		t.Fatalf("uncached %v", missing)
 	}
 
 	// Revalidation before a batch drops stale and ineligible items.
 	batch := []SemanticWork{w2, w, {note.ID, note.Revision}, {other.ID, other.Revision}, {"missing", 1}}
-	if stale := must(f.svc.StaleSemanticWork(f.ctx, tk, batch)); !equalInts(stale, 1, 2, 4) {
+	if stale := must(f.svc.StaleSemanticWork(f.ctx, tk, batch)); !slices.Equal(stale, []int{1, 2, 4}) {
 		t.Fatalf("stale %v", stale)
 	}
 	if _, err := f.svc.PrepareSemanticWork(f.ctx, tk, w); !errors.Is(err, ErrStaleSemanticWork) {

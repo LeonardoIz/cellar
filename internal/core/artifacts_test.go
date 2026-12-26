@@ -60,15 +60,6 @@ func (f *artifactFixture) reopen(t *testing.T) {
 	f.art = must(NewArtifacts(f.svc, b, testMaxBytes))
 }
 
-func (f *artifactFixture) count(t *testing.T, table string) int {
-	t.Helper()
-	var n int
-	if err := f.svc.db.Read.QueryRowContext(f.ctx, `SELECT count(*) FROM `+table).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
-}
-
 func (f *artifactFixture) blobCount(t *testing.T) int {
 	t.Helper()
 	return len(must(os.ReadDir(filepath.Join(f.dir, "blobs", "sha256"))))
