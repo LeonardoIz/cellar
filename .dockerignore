@@ -8,7 +8,6 @@
 !deploy/
 !web/
 **/*_test.go
-web/node_modules/
 web/**/node_modules/
 web/src/**/*.test.ts
 web/src/**/*.test.tsx
