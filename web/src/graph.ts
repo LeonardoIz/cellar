@@ -1,4 +1,5 @@
 import type { Overview, OverviewEdge, OverviewNode, Project } from "./api";
+import { CANVAS, LABEL } from "./ui";
 
 // The map: one hub per project (and one for global memory) with its items around it. Every line is
 // stored data: membership joins an item to its project, references and canvas images come from GET /overview.
@@ -143,12 +144,10 @@ export function labels(g: Graph, k: number, measure: Measure = estimate): Map<st
   return shown;
 }
 
-const OBJECT: Record<string, string> = { document: "Note", note: "Private note", handoff: "Handoff", decision: "Decision", finding: "Finding", skill: "Skill" };
-const CANVAS: Record<string, string> = { document: "Canvas", note: "Private canvas" };
-const GLOBAL: Record<string, string> = { context: "Context", decision: "Decision", finding: "Finding", skill: "Skill" };
+export const GLOBAL: Record<string, string> = { context: "Context", decision: "Decision", finding: "Finding", skill: "Skill" };
 
 export function kindLabel(n: Pick<OverviewNode, "kind" | "type" | "format">) {
   if (n.kind === "artifact") return "Artifact";
   if (n.kind === "global") return GLOBAL[n.type ?? ""] ?? "Global";
-  return (n.format === "canvas" && CANVAS[n.type ?? ""]) || OBJECT[n.type ?? ""] || n.type || "Entry";
+  return (n.format === "canvas" && CANVAS[n.type ?? ""]) || LABEL[n.type ?? ""] || n.type || "Entry";
 }

@@ -3,7 +3,7 @@ import { p, type Api, type Artifact, type ArtifactPreview, type Change, type Pro
 import { ProjectSelect } from "./References";
 import * as M from "./canvasModel";
 import type { El } from "./canvasModel";
-import { Loaded, message, TypeTag, useLoad } from "./ui";
+import { LABEL, Loaded, message, TypeTag, useLoad } from "./ui";
 
 // What a card shows about the entry it cites. Unknown when the server did not resolve it (no access, not saved yet).
 export type CardInfo = { title: string; type: string; current_revision: number; removed?: boolean; project?: string }; // project: the name of another one
@@ -209,8 +209,6 @@ function ImageBody({ api, projectId, e, b }: { api: Api; projectId: string; e: E
   );
 }
 
-const TYPE_NAME: Record<string, string> = { document: "Note", note: "Private note", finding: "Finding", decision: "Decision", handoff: "Handoff", skill: "Skill" };
-
 function describeEl(e: El, byId: Map<string, El>, info?: CardInfo) {
   const short = (t?: string) => (t ? `: ${t.length > 80 ? `${t.slice(0, 80)}…` : t}` : "");
   if (e.kind === "card") return `Card: ${info?.title ?? "unavailable entry"}`;
@@ -284,7 +282,7 @@ function Item({ e, byId, info, api, projectId, head }: { e: El; byId: Map<string
     case "card": {
       const outdated = info && info.current_revision > (e.revision ?? 0);
       const meta = info
-        ? [`${TYPE_NAME[info.type] ?? info.type} r${e.revision ?? info.current_revision}`, e.section && `§ ${e.section}`, info.project && `in ${info.project}`, info.removed ? "Removed" : outdated && `Newer r${info.current_revision}`].filter(Boolean).join(", ")
+        ? [`${LABEL[info.type] ?? info.type} r${e.revision ?? info.current_revision}`, e.section && `§ ${e.section}`, info.project && `in ${info.project}`, info.removed ? "Removed" : outdated && `Newer r${info.current_revision}`].filter(Boolean).join(", ")
         : "Not available";
       return (
         <>

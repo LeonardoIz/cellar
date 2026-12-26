@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Api, LogEntry, TrashItem } from "./api";
+import { kindLabel } from "./graph";
 import { Icon, Loaded, message, typeIcon, useLoad, useRefresh, When, type IconName } from "./ui";
 
-const NAME: Record<string, string> = { document: "Note", note: "Private note", finding: "Finding", decision: "Decision", handoff: "Handoff", skill: "Skill" };
 const GROUPS = [["", "Everything"], ["documents", "Notes and canvases"], ["memory", "Memory"], ["global", "Global"], ["artifact", "Artifacts"], ["project", "Projects"]] as const;
 const groupOf = (x: TrashItem) => (x.kind !== "object" ? x.kind : x.type === "document" || x.type === "note" ? "documents" : "memory");
 const kindName = (x: TrashItem) =>
-  x.kind === "project" ? "Project" : x.kind === "artifact" ? "Artifact" : x.kind === "global" ? `Global ${x.type}` : x.format === "canvas" ? (x.type === "note" ? "Private canvas" : "Canvas") : (NAME[x.type!] ?? "Entry");
+  x.kind === "project" ? "Project" : x.kind === "artifact" ? "Artifact" : x.kind === "global" ? `Global ${x.type}` : kindLabel({ kind: "object", type: x.type, format: x.format });
 const iconOf = (x: TrashItem): IconName => (x.kind === "project" ? "folder" : x.kind === "artifact" ? "file" : typeIcon(x.type!, x.format));
 
 // Everything deleted: restoring it, or deleting them for good, which only the owner can do.

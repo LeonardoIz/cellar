@@ -23,7 +23,6 @@ type Props = {
 
 const PER_GROUP = 12;
 const flagged = (hint: string, historical?: boolean) => (historical ? `${hint}, historical` : hint);
-const TYPE: Record<string, string> = { document: "Note", note: "Private note", finding: "Finding", decision: "Decision", handoff: "Handoff", skill: "Skill" };
 
 // The one search. It lists what this project already shows the owner and filters it here as they type; the lists load
 // once per opening. The text of every project and Global is searched too, by words, which stays on this server. A search
@@ -53,7 +52,7 @@ export function Palette({ api, owner, place, projectId, commands, projectName, o
     const out: Command[] = [];
     for (const c of objects.data ?? [])
       if (!c.removed)
-        out.push({ id: `o:${c.object_id}`, label: c.title, group: "Documents and memory", hint: flagged(c.format === "canvas" ? (c.type === "note" ? "Private canvas" : "Canvas") : (TYPE[c.type] ?? c.type), c.historical), run: () => onOpenEntry(c) });
+        out.push({ id: `o:${c.object_id}`, label: c.title, group: "Documents and memory", hint: flagged(kindLabel({ kind: "object", type: c.type, format: c.format }), c.historical), run: () => onOpenEntry(c) });
     for (const a of files.data ?? []) out.push({ id: `a:${a.id}`, label: a.filename, group: "Artifacts", hint: a.declared_media_type, run: () => onOpenArtifact(a.id) });
     for (const n of nodes.data ?? [])
       out.push({ id: `n:${n.id}`, label: n.title, group: "Everywhere", hint: flagged(`${n.kind === "global" ? "Global" : projectName(n.project_id!)}, ${kindLabel(n)}`, n.historical), run: () => onOpenNode(n) });
@@ -79,7 +78,7 @@ export function Palette({ api, owner, place, projectId, commands, projectName, o
     const found = hits.filter((h) => !listed.has(`o:${h.object_id}`) && !listed.has(`n:${h.object_id}`));
     const isHere = (h: SearchHit) => !!projectId && h.project_id === projectId;
     const inside = [...found.filter(isHere).slice(0, 8), ...found.filter((h) => !isHere(h))].slice(0, PER_GROUP).map((h): Command => {
-      const kind = h.global ? kindLabel({ kind: "global", type: h.type }) : (TYPE[h.type] ?? h.type);
+      const kind = kindLabel({ kind: h.global ? "global" : "object", type: h.type });
       return {
         id: `h:${h.object_id}`,
         label: h.title,
