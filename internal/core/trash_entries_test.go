@@ -101,18 +101,13 @@ func TestDeletedEntries(t *testing.T) {
 	}
 	_, err = e.svc.GetGlobal(ctx, e.owner, global.ID, 0)
 	wantErr(t, err, ErrNotFound)
-	count := func(q string) (n int) {
-		t.Helper()
-		noErr(t, e.svc.db.Read.QueryRowContext(ctx, q).Scan(&n))
-		return n
-	}
-	if n := count(`SELECT count(*) FROM revisions WHERE body <> ''`); n != 0 {
+	if n := e.number(t, `SELECT count(*) FROM revisions WHERE body <> ''`); n != 0 {
 		t.Fatalf("the text of %d revisions is still there", n)
 	}
-	if n := count(`SELECT count(*) FROM objects`); n != 2 { // the finding and what it cites
+	if n := e.number(t, `SELECT count(*) FROM objects`); n != 2 { // the finding and what it cites
 		t.Fatalf("%d objects", n)
 	}
-	if n := count(`SELECT count(*) FROM revisions WHERE title = 'Survey two'`); n != 0 {
+	if n := e.number(t, `SELECT count(*) FROM revisions WHERE title = 'Survey two'`); n != 0 {
 		t.Fatal("titles nobody cites are still there")
 	}
 
@@ -129,10 +124,10 @@ func TestDeletedEntries(t *testing.T) {
 	}
 	must(e.svc.DeleteObject(ctx, e.owner, "alpha", cite.ID, "", 2))
 	noErr(t, e.svc.Purge(ctx, e.owner, cite.ID))
-	if n := count(`SELECT (SELECT count(*) FROM objects) + (SELECT count(*) FROM revisions) + (SELECT count(*) FROM refs)`); n != 0 {
+	if n := e.number(t, `SELECT (SELECT count(*) FROM objects) + (SELECT count(*) FROM revisions) + (SELECT count(*) FROM refs)`); n != 0 {
 		t.Fatalf("%d rows left once nothing cites it", n)
 	}
-	if v := count(`SELECT count(*) FROM pragma_foreign_key_check`); v != 0 {
+	if v := e.number(t, `SELECT count(*) FROM pragma_foreign_key_check`); v != 0 {
 		t.Fatalf("%d broken references", v)
 	}
 }

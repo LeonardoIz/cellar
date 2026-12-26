@@ -58,18 +58,6 @@ func hitObjects(hits []SemanticHit) []string {
 	return ids
 }
 
-func equalIDs(a []string, b ...string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
 func TestSemanticDisabledByDefault(t *testing.T) {
 	f := setup(t)
 	f.project(t, "alpha")
@@ -106,7 +94,7 @@ func TestSemanticRankingDedupAndCache(t *testing.T) {
 	d3 := f.doc(t, "alpha", TypeDecision, "Three")
 
 	f.store(t, tk, d1, SemanticPassage{"alpha", vec(1, 0, 0, 0)}, SemanticPassage{"beta", vec(0, 1, 0, 0)})
-	if got := must(f.svc.UncachedPassages(f.ctx, tk, []string{"beta", "gamma", "alpha"})); !equalInts(got, 1) {
+	if got := must(f.svc.UncachedPassages(f.ctx, tk, []string{"beta", "gamma", "alpha"})); !slices.Equal(got, []int{1}) {
 		t.Fatalf("uncached %v", got)
 	}
 	// d2 reuses the cached "alpha" vector; d3 repeats one text, sharing one vector row.
@@ -124,7 +112,7 @@ func TestSemanticRankingDedupAndCache(t *testing.T) {
 	if second < first {
 		first, second = second, first
 	}
-	if !equalIDs(hitObjects(hits), first, second, d3.ID) {
+	if !slices.Equal(hitObjects(hits), []string{first, second, d3.ID}) {
 		t.Fatalf("ranking %+v", hits)
 	}
 	if math.Abs(hits[0].Score-1) > 1e-9 || math.Abs(hits[2].Score-1/math.Sqrt2) > 1e-6 || hits[2].Ordinal != 0 {
@@ -162,7 +150,7 @@ func TestSemanticRankingDedupAndCache(t *testing.T) {
 	if n := f.count(t, "semantic_vectors"); n != 2 {
 		t.Fatalf("%d vectors after replace, want 2", n)
 	}
-	if got := must(f.svc.UncachedPassages(f.ctx, tk, []string{"alpha", "beta"})); !equalInts(got, 1) {
+	if got := must(f.svc.UncachedPassages(f.ctx, tk, []string{"alpha", "beta"})); !slices.Equal(got, []int{1}) {
 		t.Fatalf("uncached after replace %v", got)
 	}
 
@@ -171,18 +159,6 @@ func TestSemanticRankingDedupAndCache(t *testing.T) {
 	if _, err := f.svc.SemanticSearch(ctx, f.owner, "alpha", tk.Profile, vec(1, 0, 0, 0), 3); !errors.Is(err, context.Canceled) {
 		t.Errorf("canceled search: %v", err)
 	}
-}
-
-func equalInts(a []int, b ...int) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 func TestSemanticIsolationAndAccess(t *testing.T) {
@@ -204,14 +180,14 @@ func TestSemanticIsolationAndAccess(t *testing.T) {
 	if n := f.count(t, "semantic_vectors"); n != 1 {
 		t.Fatalf("%d vectors, want one", n)
 	}
-	if hits := must(f.svc.SemanticSearch(f.ctx, f.owner, "alpha", prof, vec(1, 0, 0, 0), 5)); !equalIDs(hitObjects(hits), da.ID) {
+	if hits := must(f.svc.SemanticSearch(f.ctx, f.owner, "alpha", prof, vec(1, 0, 0, 0), 5)); !slices.Equal(hitObjects(hits), []string{da.ID}) {
 		t.Fatalf("alpha hits %+v", hits)
 	}
 
-	if hits := must(f.svc.SemanticSearch(f.ctx, f.a, "alpha", prof, vec(1, 0, 0, 0), 5)); !equalIDs(hitObjects(hits), da.ID) {
+	if hits := must(f.svc.SemanticSearch(f.ctx, f.a, "alpha", prof, vec(1, 0, 0, 0), 5)); !slices.Equal(hitObjects(hits), []string{da.ID}) {
 		t.Fatalf("client hits %+v", hits)
 	}
-	if hits := must(f.svc.SemanticSearch(f.ctx, f.a, "beta", prof, vec(1, 0, 0, 0), 5)); !equalIDs(hitObjects(hits), db.ID) {
+	if hits := must(f.svc.SemanticSearch(f.ctx, f.a, "beta", prof, vec(1, 0, 0, 0), 5)); !slices.Equal(hitObjects(hits), []string{db.ID}) {
 		t.Fatalf("beta hits %+v", hits)
 	}
 	if _, err := f.svc.ActivateSemantic(f.ctx, f.a, profile("m2", 4)); !errors.Is(err, ErrForbidden) {
@@ -237,19 +213,19 @@ func TestSemanticStaleRevisionsAndRemoval(t *testing.T) {
 	search := func() []string {
 		return hitObjects(must(f.svc.SemanticSearch(f.ctx, f.owner, "alpha", tk.Profile, vec(1, 0, 0, 0), 5)))
 	}
-	if !equalIDs(search(), d.ID) {
+	if !slices.Equal(search(), []string{d.ID}) {
 		t.Fatal("indexed object missing")
 	}
 
 	r2 := must(f.svc.UpdateObject(f.ctx, f.owner, "alpha", d.ID, "", 1, Draft{Title: "Gauge", Body: "changed"}))
-	if !equalIDs(search()) {
+	if len(search()) != 0 {
 		t.Fatal("stale revision returned")
 	}
 	if err := f.svc.StoreObjectPassages(f.ctx, tk, d.ID, 1, []SemanticPassage{{"r1", nil}}); !errors.Is(err, ErrStaleSemanticWork) {
 		t.Fatalf("stale revision stored: %v", err)
 	}
 	f.store(t, tk, r2, SemanticPassage{"r2", vec(1, 0, 0, 0)})
-	if !equalIDs(search(), d.ID) {
+	if !slices.Equal(search(), []string{d.ID}) {
 		t.Fatal("current revision missing")
 	}
 
@@ -262,7 +238,7 @@ func TestSemanticStaleRevisionsAndRemoval(t *testing.T) {
 	if !removed.Removed {
 		t.Fatalf("object not removed: %+v", removed)
 	}
-	if !equalIDs(search(), d.ID) {
+	if !slices.Equal(search(), []string{d.ID}) {
 		t.Fatal("removed object returned")
 	}
 	if err := f.svc.StoreObjectPassages(f.ctx, tk, gone.ID, removed.Revision, []SemanticPassage{{"r2", nil}}); !errors.Is(err, ErrStaleSemanticWork) {
@@ -313,7 +289,7 @@ func TestSemanticProfileSwitches(t *testing.T) {
 	if _, err := f.svc.UncachedPassages(f.ctx, last, []string{"text"}); !errors.Is(err, ErrStaleSemanticWork) {
 		t.Fatalf("stale ticket read cache: %v", err)
 	}
-	if hits := must(f.svc.SemanticSearch(f.ctx, f.owner, "alpha", a, vec(1, 0, 0, 0), 5)); !equalIDs(hitObjects(hits), d.ID) {
+	if hits := must(f.svc.SemanticSearch(f.ctx, f.owner, "alpha", a, vec(1, 0, 0, 0), 5)); !slices.Equal(hitObjects(hits), []string{d.ID}) {
 		t.Fatalf("reactivated profile lost its vectors: %+v", hits)
 	}
 
@@ -379,7 +355,7 @@ func TestSemanticSurvivesRestart(t *testing.T) {
 		t.Fatalf("state after restart %+v ok=%v err=%v", got, ok, err)
 	}
 	hits := must(svc.SemanticSearch(ctx, owner, "alpha", tk.Profile, vec(0, 0, 1, 0), 5))
-	if !equalIDs(hitObjects(hits), d.ID) {
+	if !slices.Equal(hitObjects(hits), []string{d.ID}) {
 		t.Fatalf("hits after restart %+v", hits)
 	}
 	if err := svc.StoreObjectPassages(ctx, tk, d.ID, d.Revision, []SemanticPassage{{Text: "text"}}); err != nil {
@@ -532,19 +508,6 @@ func TestSemanticSearchRejectsCorruptVectors(t *testing.T) {
 		if !errors.Is(err, ErrSemanticCorrupt) || err.Error() != ErrSemanticCorrupt.Error() {
 			t.Errorf("%s vector: %v", name, err)
 		}
-	}
-}
-
-func TestSemanticSearchCancelled(t *testing.T) {
-	f := setup(t)
-	f.project(t, "alpha")
-	prof := profile("m1", 4)
-	tk := f.activate(t, prof)
-	f.store(t, tk, f.doc(t, "alpha", TypeDocument, "Gauge"), SemanticPassage{"text", vec(1, 0, 0, 0)})
-	ctx, cancel := context.WithCancel(f.ctx)
-	cancel()
-	if _, err := f.svc.SemanticSearch(ctx, f.owner, "alpha", prof, vec(1, 0, 0, 0), 5); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled search: %v", err)
 	}
 }
 

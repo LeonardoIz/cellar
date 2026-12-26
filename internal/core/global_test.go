@@ -338,16 +338,9 @@ func TestDeleteProject(t *testing.T) {
 	}
 	kept := fill("alpha")
 	tables := []string{"objects", "revisions", "refs", "idempotency", "search_docs", "search_fts", "artifacts", "artifact_revisions", "artifact_pages", "artifact_idempotency", "projects"}
-	count := func(table string) (n int) {
-		t.Helper()
-		if err := e.svc.db.Read.QueryRowContext(ctx, `SELECT count(*) FROM `+table).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
 	before := map[string]int{}
 	for _, table := range tables {
-		before[table] = count(table)
+		before[table] = e.count(t, table)
 	}
 	x := fill("gone")
 	key := must(e.art.Page(ctx, e.owner, "gone", x.ID)).Key
@@ -362,7 +355,7 @@ func TestDeleteProject(t *testing.T) {
 	noErr(t, e.svc.Purge(ctx, e.owner, x.ProjectID))
 	before["projects"]-- // it existed, empty, before it was filled
 	for _, table := range tables {
-		if n := count(table); n != before[table] {
+		if n := e.count(t, table); n != before[table] {
 			t.Errorf("%s: %d rows, want %d", table, n, before[table])
 		}
 	}
