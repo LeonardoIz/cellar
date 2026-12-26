@@ -307,7 +307,7 @@ func (m *Manager) entry(name string) *entry {
 // load reads the stored ticket and starts its runtime when the exact profile
 // is in the catalog. The caller holds the change lock and has stopped any runtime.
 func (m *Manager) load(ctx context.Context) error {
-	// Read with the manager's context: a canceled caller must not leave the state unknown.
+	// Reread without cancellation so an interrupted change cannot leave the state unknown.
 	t, ok, err := m.svc.SemanticState(context.WithoutCancel(ctx))
 	m.mu.Lock()
 	defer m.mu.Unlock()
