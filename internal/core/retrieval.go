@@ -209,7 +209,7 @@ type SearchResult struct {
 // query, or some of them if none contains all, ranked by BM25 with titles weighted above bodies. Clients never see notes.
 // limit 0 means the default.
 func (s *Service) Search(ctx context.Context, actor Principal, projectRef, query string, limit int) (SearchResult, error) {
-	return s.search(ctx, actor, projectRef, query, limit, nil)
+	return s.HybridSearch(ctx, actor, projectRef, query, limit, nil)
 }
 
 // searchArgs checks a search's query and limit, where 0 means the default.
@@ -324,7 +324,9 @@ func (s *Service) hits(ctx context.Context, q querier, phrases []string, query s
 	return hits, rows.Err()
 }
 
-func (s *Service) search(ctx context.Context, actor Principal, projectRef, query string, limit int, r SemanticRanker) (SearchResult, error) {
+// HybridSearch is Search with results of r fused in by reciprocal rank. A nil r is
+// Search. It reports ModeSemantic only when a semantic hit is among the results.
+func (s *Service) HybridSearch(ctx context.Context, actor Principal, projectRef, query string, limit int, r SemanticRanker) (SearchResult, error) {
 	phrases, limit, err := searchArgs(query, limit)
 	if err != nil {
 		return SearchResult{}, err
@@ -340,7 +342,7 @@ func (s *Service) search(ctx context.Context, actor Principal, projectRef, query
 	}
 	// Both lists offer more candidates than the limit, so fusion can reorder them.
 	cand := min(max(2*limit, 20), maxSearchLimit)
-	fts, fresh, ok, err := s.rank(ctx, r, actor, p.ID, query, phrases, "AND", cand)
+	fts, fresh, err := s.rank(ctx, r, actor, p.ID, query, phrases, "AND", cand)
 	if err != nil {
 		return SearchResult{}, err
 	}
@@ -365,7 +367,7 @@ func (s *Service) search(ctx context.Context, actor Principal, projectRef, query
 		used = used || h.Semantic
 		res.Results = append(res.Results, h.SearchHit)
 	}
-	if ok && used {
+	if used {
 		res.SearchModes = append(res.SearchModes, ModeSemantic)
 	}
 	return res, nil
@@ -473,10 +475,12 @@ var textCaps = []int{800, 240, 60, 0}
 // recently changed. Private notes are never included. Whatever does not fit is
 // counted in omitted, listed in more while space remains, and sets truncated.
 func (s *Service) Context(ctx context.Context, actor Principal, projectRef, task string, maxTokens int) (json.RawMessage, error) {
-	return s.context(ctx, actor, projectRef, task, maxTokens, nil)
+	return s.HybridContext(ctx, actor, projectRef, task, maxTokens, nil)
 }
 
-func (s *Service) context(ctx context.Context, actor Principal, projectRef, task string, maxTokens int, r SemanticRanker) (json.RawMessage, error) {
+// HybridContext is Context with r's results fused into the task ranking. A nil r is
+// Context. Blank tasks and budgets below the minimum payload never reach r.
+func (s *Service) HybridContext(ctx context.Context, actor Principal, projectRef, task string, maxTokens int, r SemanticRanker) (json.RawMessage, error) {
 	if maxTokens == 0 {
 		maxTokens = DefaultContextTokens
 	}
@@ -512,13 +516,13 @@ func (s *Service) context(ctx context.Context, actor Principal, projectRef, task
 	}
 	var ranked []rankedHit
 	if len(phrases) > 0 {
-		fts, fresh, ok, err := s.rank(ctx, r, actor, p.ID, task, phrases, "OR", maxSearchLimit)
+		fts, fresh, err := s.rank(ctx, r, actor, p.ID, task, phrases, "OR", maxSearchLimit)
 		if err != nil {
 			return nil, err
 		}
 		// Semantic hits shape the ranking of every group, so they count as used once
 		// any is fresh. Without them the payload is exactly the offline one.
-		if ok && len(fresh) > 0 {
+		if len(fresh) > 0 {
 			res.SearchModes = []string{ModeFTS5, ModeSemantic}
 			withSemantic, err := payloadTokens(res)
 			if err != nil {

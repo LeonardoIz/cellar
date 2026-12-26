@@ -36,18 +36,6 @@ type SemanticRanker interface {
 	Search(ctx context.Context, actor Principal, projectRef, query string, k int) ([]SemanticHit, error)
 }
 
-// HybridSearch is Search with results of r fused in by reciprocal rank. A nil r is
-// Search. It reports ModeSemantic only when a semantic hit is among the results.
-func (s *Service) HybridSearch(ctx context.Context, actor Principal, projectRef, query string, limit int, r SemanticRanker) (SearchResult, error) {
-	return s.search(ctx, actor, projectRef, query, limit, r)
-}
-
-// HybridContext is Context with r's results fused into the task ranking. A nil r is
-// Context. Blank tasks and budgets below the minimum payload never reach r.
-func (s *Service) HybridContext(ctx context.Context, actor Principal, projectRef, task string, maxTokens int, r SemanticRanker) (json.RawMessage, error) {
-	return s.context(ctx, actor, projectRef, task, maxTokens, r)
-}
-
 func (s *Service) semanticTimeout() time.Duration {
 	if s.rankTimeout > 0 {
 		return s.rankTimeout
@@ -58,36 +46,35 @@ func (s *Service) semanticTimeout() time.Duration {
 // rank waits for r's hits for query, at most k, under the semantic timeout, then at one
 // read snapshot rechecks actor's access, runs FTS5 for phrases joined by op and keeps
 // the semantic hits still fresh. Local reads come after provider work so neither list
-// reflects state older than the other, and no transaction is held while r runs. ok is
-// false when r is nil, failed or timed out; the error is an access error, ctx's own
-// cancellation or a local failure.
-func (s *Service) rank(ctx context.Context, r SemanticRanker, actor Principal, projectID, query string, phrases []string, op string, k int) (fts []SearchHit, sem []rankedHit, ok bool, err error) {
-	hits, ok, err := s.askRanker(ctx, r, actor, projectID, query, k)
+// reflects state older than the other, and no transaction is held while r runs.
+// Errors report an access error, ctx's own cancellation or a local failure.
+func (s *Service) rank(ctx context.Context, r SemanticRanker, actor Principal, projectID, query string, phrases []string, op string, k int) (fts []SearchHit, sem []rankedHit, err error) {
+	hits, err := s.askRanker(ctx, r, actor, projectID, query, k)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, err
 	}
 	tx, err := s.db.Read.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, err
 	}
 	defer tx.Rollback()
 	if _, err := resolveProject(ctx, tx, actor, projectID); err != nil {
-		return nil, nil, false, err
+		return nil, nil, err
 	}
 	if fts, err = s.match(ctx, tx, actor, projectID, phrases, op, k); err != nil {
-		return nil, nil, false, err
+		return nil, nil, err
 	}
 	if sem, err = freshSemantic(ctx, tx, projectID, hits); err != nil {
-		return nil, nil, false, err
+		return nil, nil, err
 	}
-	return fts, sem, ok, nil
+	return fts, sem, nil
 }
 
-// askRanker returns r's hits, or ok false when the call failed, timed out or r is nil.
+// askRanker returns r's hits, or nil when the call failed, timed out or r is nil.
 // It returns an error only for an access error or ctx's own cancellation.
-func (s *Service) askRanker(ctx context.Context, r SemanticRanker, actor Principal, projectID, query string, k int) ([]SemanticHit, bool, error) {
+func (s *Service) askRanker(ctx context.Context, r SemanticRanker, actor Principal, projectID, query string, k int) ([]SemanticHit, error) {
 	if r == nil {
-		return nil, false, nil
+		return nil, nil
 	}
 	type result struct {
 		hits []SemanticHit
@@ -108,13 +95,13 @@ func (s *Service) askRanker(ctx context.Context, r SemanticRanker, actor Princip
 	}
 	switch {
 	case ctx.Err() != nil:
-		return nil, false, ctx.Err()
+		return nil, ctx.Err()
 	case errors.Is(res.err, ErrNotFound) || errors.Is(res.err, ErrForbidden):
-		return nil, false, res.err
+		return nil, res.err
 	case res.err != nil:
-		return nil, false, nil // missing provider, quota, timeout or failure: FTS5 only
+		return nil, nil // missing provider, quota, timeout or failure: FTS5 only
 	}
-	return res.hits[:min(len(res.hits), k)], true, nil
+	return res.hits[:min(len(res.hits), k)], nil
 }
 
 // rankedHit is one fused candidate. Ordinal is the matched passage of a semantic hit at
