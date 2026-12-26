@@ -138,7 +138,7 @@ function build(tokens: Token[]): Node[] {
   return root;
 }
 
-// The app routes by the URL hash, so footnotes move focus instead of linking to #fragments.
+// Footnotes move focus without touching the address.
 function jump(id: string) {
   const el = document.getElementById(id);
   el?.scrollIntoView?.({ block: "center" });
