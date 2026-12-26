@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -750,28 +751,28 @@ func revisionParam(w http.ResponseWriter, r *http.Request) (int, bool) {
 	return intParam(w, r, "revision")
 }
 
-// decode reads exactly one JSON object with known fields into v, or writes a 400.
+// decode reads exactly one JSON object with known fields into v, or writes an error response.
 func (a *api) decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+	if ct, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || ct != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
 		return false
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(v)
-	if err == nil && dec.Decode(&struct{}{}) != io.EOF {
-		err = errors.New("body must contain a single JSON object")
-	}
+	message := "body must contain a single JSON object"
 	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			writeError(w, http.StatusRequestEntityTooLarge, "too_large", "request body is too large")
-		} else {
-			writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
-		}
-		return false
+		message = err.Error()
+	} else if err = dec.Decode(&struct{}{}); err == io.EOF {
+		return true
 	}
-	return true
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "request body is too large")
+	} else {
+		writeError(w, http.StatusBadRequest, "invalid_json", message)
+	}
+	return false
 }
 
 func (a *api) respond(w http.ResponseWriter, r *http.Request, status int, body any, err error) {
