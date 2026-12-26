@@ -427,8 +427,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
       if (!slash && (e.key.toLowerCase() !== "k" || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey)) return;
       e.preventDefault();
       setPalette((open) => {
-        if (open) return false;
-        if (paletteBlocked.current) return false;
+        if (open || paletteBlocked.current) return false;
         paletteFrom.current = document.activeElement;
         return true;
       });

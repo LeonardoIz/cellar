@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type Ref } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, type Api, type SemanticCategory, type SemanticProfile, type SemanticProfileInput, type SemanticStatus } from "./api";
 import { message } from "./ui";
 
@@ -109,7 +109,7 @@ export function useSemantic(api: Api, onModeChanged: () => void) {
 export type Semantic = ReturnType<typeof useSemantic>;
 
 // The discoverable state next to search: what leaves Cellar before a query is sent. It opens the search settings.
-export function SemanticToggle({ s, onOpen, ref }: { s: Semantic; onOpen: () => void; ref?: Ref<HTMLButtonElement> }) {
+export function SemanticToggle({ s, onOpen }: { s: Semantic; onOpen: () => void }) {
   const st = s.status;
   const active = st?.state === "active" ? st.profiles.find((x) => x.name === st.active) : undefined;
   const label = !st
@@ -121,7 +121,7 @@ export function SemanticToggle({ s, onOpen, ref }: { s: Semantic; onOpen: () => 
         : "Local search only";
   const short = !st ? "…" : st.state === "active" ? `+ ${st.active}` : st.state === "unavailable" ? "Local only" : "Local";
   return (
-    <button type="button" ref={ref} className={`link semantic-toggle mode-${st?.state ?? "unknown"}`} aria-label={`${label}, Search settings`} title={`${label}. Open search settings`} onClick={onOpen}>
+    <button type="button" className={`link semantic-toggle mode-${st?.state ?? "unknown"}`} aria-label={`${label}, Search settings`} title={`${label}. Open search settings`} onClick={onOpen}>
       {st?.state !== "disabled" && <span aria-hidden="true" className="dot" />}
       {short}
     </button>
