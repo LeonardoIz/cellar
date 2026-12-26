@@ -30,7 +30,8 @@ type ImportOptions struct {
 	MaxBlobBytes int64  // per-revision artifact size limit, as configured for the server
 }
 
-// ImportSummary counts what Import wrote. Repeating an import writes nothing.
+// ImportSummary counts what Import wrote. Repeating an import only restores
+// artifacts from the trash.
 type ImportSummary struct {
 	Project           Project // the local destination
 	CreatedProject    bool
@@ -39,6 +40,7 @@ type ImportSummary struct {
 	Revisions         int // new object revisions
 	Artifacts         int
 	ArtifactRevisions int
+	RestoredArtifacts int // artifacts brought back from the trash
 	Blobs             int // blobs newly stored; already stored ones were verified
 	BlobBytes         int64
 }
@@ -78,7 +80,8 @@ func CheckImport(b *Bundle, opt ImportOptions) error {
 // A destination that exists must have been imported from the same source project.
 // Revisions imported before must match the bundle exactly; newer source revisions are
 // appended only to objects and artifacts without local revisions since. Nothing is
-// deleted when the bundle omits it, so repeating an import changes nothing.
+// deleted when the bundle omits it, so repeating an import only brings
+// back its artifacts from the trash.
 //
 // Entries of other projects that the source cited did not travel. Their citations keep the
 // title and the name of the project, as when a cited project is deleted for good.
@@ -582,9 +585,15 @@ func (im *importer) artifact(a *Artifact) error {
 	}
 	im.artifacts[a.ID] = local
 	// Importing it again also brings it back from the trash.
-	if _, err := im.tx.ExecContext(im.ctx, `UPDATE artifacts SET trashed_at = NULL, trashed_by = NULL WHERE id = ?`, local); err != nil {
+	res, err := im.tx.ExecContext(im.ctx, `UPDATE artifacts SET trashed_at = NULL, trashed_by = NULL WHERE id = ? AND trashed_at IS NOT NULL`, local)
+	if err != nil {
 		return err
 	}
+	restored, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	im.sum.RestoredArtifacts += int(restored)
 	if from == len(a.Revisions) {
 		return nil
 	}

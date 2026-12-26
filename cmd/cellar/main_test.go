@@ -690,6 +690,17 @@ func TestImportCommand(t *testing.T) {
 	if err == nil {
 		_, err = svc.CreateObject(ctx, owner, "alpha", "", core.Draft{Type: core.TypeNote, Title: "private", Body: "private"})
 	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	bs, err := blobs.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arts, err := core.NewArtifacts(svc, bs, 1<<20)
+	if err == nil {
+		_, err = arts.Create(ctx, owner, "alpha", "", core.ArtifactInput{Filename: "a.txt"}, strings.NewReader("a"))
+	}
 	db.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -733,7 +744,33 @@ func TestImportCommand(t *testing.T) {
 	if err := run([]string{"import", "-data", src, "-in", in, "-project", "copy", "-include-notes"}, &stdout, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if got := stdout.String(); !strings.Contains(got, "Unchanged project copy") || !strings.Contains(got, "0 new objects, 0 new revisions") {
+	if got := stdout.String(); !strings.Contains(got, "Unchanged project copy") || !strings.Contains(got, "0 new objects, 0 new revisions") ||
+		!strings.Contains(got, "0 artifacts restored from the trash") {
+		t.Fatalf("stdout %q", got)
+	}
+
+	// Importing again brings an artifact back from the trash, and says so.
+	if db, err = store.Open(ctx, src); err != nil {
+		t.Fatal(err)
+	}
+	svc = core.New(db)
+	arts, err = core.NewArtifacts(svc, bs, 1<<20)
+	var list []core.Artifact
+	if err == nil {
+		list, err = arts.List(ctx, owner, "copy")
+	}
+	if err == nil {
+		err = arts.Delete(ctx, owner, "copy", list[0].ID)
+	}
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	if err := run([]string{"import", "-data", src, "-in", in, "-project", "copy", "-include-notes"}, &stdout, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if got := stdout.String(); !strings.Contains(got, "Updated project copy") || !strings.Contains(got, "1 artifacts restored from the trash") {
 		t.Fatalf("stdout %q", got)
 	}
 	if err := run([]string{"import", "-data", src, "-in", in, "-project", "alpha", "-include-notes"}, io.Discard, io.Discard); !errors.Is(err, bundle.ErrImportConflict) {

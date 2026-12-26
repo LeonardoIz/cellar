@@ -419,11 +419,11 @@ func importBundle(ctx context.Context, dir, in string, opt bundle.ImportOptions,
 	verb := "Updated"
 	if sum.CreatedProject {
 		verb = "Created"
-	} else if sum.Revisions == 0 && sum.ArtifactRevisions == 0 && sum.Blobs == 0 && sum.Principals == 0 {
+	} else if sum.Revisions == 0 && sum.ArtifactRevisions == 0 && sum.RestoredArtifacts == 0 && sum.Blobs == 0 && sum.Principals == 0 {
 		verb = "Unchanged"
 	}
-	fmt.Fprintf(stdout, "%s project %s (%s) from %s: %d new objects, %d new revisions, %d new artifacts, %d new artifact revisions, %d new blobs (%d bytes), %d provenance clients\n",
-		verb, sum.Project.Slug, sum.Project.ID, in, sum.Objects, sum.Revisions, sum.Artifacts, sum.ArtifactRevisions, sum.Blobs, sum.BlobBytes, sum.Principals)
+	fmt.Fprintf(stdout, "%s project %s (%s) from %s: %d new objects, %d new revisions, %d new artifacts, %d new artifact revisions, %d new blobs (%d bytes), %d provenance clients, %d artifacts restored from the trash\n",
+		verb, sum.Project.Slug, sum.Project.ID, in, sum.Objects, sum.Revisions, sum.Artifacts, sum.ArtifactRevisions, sum.Blobs, sum.BlobBytes, sum.Principals, sum.RestoredArtifacts)
 	externalNotice(stdout, b.Summary.External)
 	return nil
 }
