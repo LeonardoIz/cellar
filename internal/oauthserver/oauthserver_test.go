@@ -102,6 +102,15 @@ func (f *fixture) client() string {
 	return out["client_id"].(string)
 }
 
+func TestRegistrationTrailingData(t *testing.T) {
+	f := setup(t)
+	for _, tail := range []string{"{}", "garbage", strings.Repeat(" ", maxBody)} {
+		if code, out := f.register(`{"redirect_uris":["https://example.org/cb"]}` + tail); code != 400 || out["error"] != "invalid_client_metadata" {
+			t.Errorf("trailing %.10q: %d %v", tail, code, out)
+		}
+	}
+}
+
 func TestRedirectPolicy(t *testing.T) {
 	f := setup(t)
 	for _, u := range []string{"https://claude.ai/api/mcp/auth_callback", "http://localhost:3000/cb", "http://127.0.0.1/cb", "http://[::1]:9/cb", "cursor://anysphere.cursor/cb", "com.example.app:/cb"} {

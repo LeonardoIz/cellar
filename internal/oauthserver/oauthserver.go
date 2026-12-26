@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -236,7 +237,8 @@ func (s *Server) Register(w http.ResponseWriter, r *http.Request) {
 		Name      string   `json:"client_name"`
 		Redirects []string `json:"redirect_uris"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&in); err != nil {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	if dec.Decode(&in) != nil || dec.Decode(&struct{}{}) != io.EOF {
 		writeError(w, http.StatusBadRequest, "invalid_client_metadata", "the body must be a JSON object")
 		return
 	}
