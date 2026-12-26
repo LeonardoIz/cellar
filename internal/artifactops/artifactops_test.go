@@ -2,11 +2,14 @@ package artifactops
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LeonardoIz/cellar/internal/blobs"
 	"github.com/LeonardoIz/cellar/internal/core"
@@ -30,8 +33,17 @@ func (c stagedContext) Err() error {
 	return c.Context.Err()
 }
 
-// An export cancelled while it is generated stores nothing and stops its generator.
-func TestExportCancelled(t *testing.T) {
+type fixture struct {
+	db    *store.DB
+	svc   *core.Service
+	arts  *core.Artifacts
+	dir   string // of the blobs
+	owner core.Principal
+}
+
+// setup opens a store with an owner and the project c.
+func setup(t *testing.T) fixture {
+	t.Helper()
 	ctx := context.Background()
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {
@@ -53,6 +65,14 @@ func TestExportCancelled(t *testing.T) {
 	if _, err := svc.CreateProject(ctx, owner, "c", "C"); err != nil {
 		t.Fatal(err)
 	}
+	return fixture{db, svc, arts, dir, owner}
+}
+
+// An export cancelled while it is generated stores nothing and stops its generator.
+func TestExportCancelled(t *testing.T) {
+	ctx := context.Background()
+	f := setup(t)
+	svc, arts, owner := f.svc, f.arts, f.owner
 	var picks []Pick
 	for range 20 {
 		d, err := svc.CreateObject(ctx, owner, "c", "", core.Draft{Type: core.TypeDocument, Title: "Doc", Body: strings.Repeat("y", 200<<10)})
@@ -63,7 +83,7 @@ func TestExportCancelled(t *testing.T) {
 	}
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	_, err = export(stagedContext{cctx, cancel, dir}, arts, svc, owner, exportIn{Project: "c", Objects: picks, IdempotencyKey: "k"})
+	_, err := export(stagedContext{cctx, cancel, f.dir}, arts, svc, owner, exportIn{Project: "c", Objects: picks, IdempotencyKey: "k"})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("want context.Canceled, got %v", err)
 	}
@@ -74,5 +94,42 @@ func TestExportCancelled(t *testing.T) {
 	ref, err := export(ctx, arts, svc, owner, exportIn{Project: "c", Objects: picks, IdempotencyKey: "k"})
 	if err != nil || ref.Size < 20*200<<10 {
 		t.Fatalf("export after cancellation: %+v %v", ref, err)
+	}
+}
+
+// A new title for a page that is made private meanwhile leaves it private.
+func TestPageChangeKeepsConcurrentPrivacy(t *testing.T) {
+	ctx := context.Background()
+	f := setup(t)
+	x, err := f.arts.Create(ctx, f.owner, "c", "", core.ArtifactInput{Filename: "a.txt", Page: core.PageChange{Visibility: core.PageUnlisted}}, strings.NewReader("a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := NewUploads(f.arts, nil, "")
+	title := "New"
+	done := make(chan error, 1)
+	writer := (*sql.DB)(reflect.ValueOf(f.db).Elem().FieldByName("write").UnsafePointer())
+	waits := writer.Stats().WaitCount
+	if err := f.db.Write(ctx, func(tx *sql.Tx) error {
+		go func() {
+			_, err := u.setPage(ctx, f.owner, "c", x.ID, pageChange{Title: &title})
+			done <- err
+		}()
+		// Once it waits for the writer it has read all it reads before its own transaction.
+		for start := time.Now(); writer.Stats().WaitCount == waits; time.Sleep(time.Millisecond) {
+			if time.Since(start) > 10*time.Second {
+				return errors.New("the title change never wrote")
+			}
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE artifact_pages SET visibility = 'private' WHERE artifact_id = ?`, x.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if p, err := f.arts.Page(ctx, f.owner, "c", x.ID); err != nil || p.Visibility != core.PagePrivate || p.Title != "New" {
+		t.Fatalf("page %+v %v", p, err)
 	}
 }

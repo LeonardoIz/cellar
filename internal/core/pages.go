@@ -35,8 +35,7 @@ type PageChange struct {
 	Description *string `json:"description,omitempty"`
 }
 
-// Apply returns p with the change made.
-func (c PageChange) Apply(p ArtifactPage) ArtifactPage {
+func (c PageChange) apply(p ArtifactPage) ArtifactPage {
 	if c.Visibility != "" {
 		p.Visibility = c.Visibility
 	}
@@ -49,9 +48,14 @@ func (c PageChange) Apply(p ArtifactPage) ArtifactPage {
 	return p
 }
 
+// change returns the change that leaves a page as p.
+func (p ArtifactPage) change() PageChange {
+	return PageChange{Visibility: p.Visibility, Title: &p.Title, Description: &p.Description}
+}
+
 // normalize returns c with its values as SetPage would store them.
 func (c PageChange) normalize() (PageChange, error) {
-	p, err := NormalizePage(c.Apply(ArtifactPage{Visibility: PagePrivate}))
+	p, err := NormalizePage(c.apply(ArtifactPage{Visibility: PagePrivate}))
 	if c.Visibility != "" {
 		c.Visibility = p.Visibility
 	}
@@ -81,12 +85,8 @@ func (a *Artifacts) Page(ctx context.Context, actor Principal, projectRef, artif
 	if err != nil {
 		return ArtifactPage{}, err
 	}
-	return readPage(ctx, a.svc.db.Read, x.ID)
-}
-
-func readPage(ctx context.Context, q querier, artifactID string) (ArtifactPage, error) {
 	var p ArtifactPage
-	err := q.QueryRowContext(ctx, `SELECT key, visibility, title, description FROM artifact_pages WHERE artifact_id = ?`, artifactID).
+	err = a.svc.db.Read.QueryRowContext(ctx, `SELECT key, visibility, title, description FROM artifact_pages WHERE artifact_id = ?`, x.ID).
 		Scan(&p.Key, &p.Visibility, &p.Title, &p.Description)
 	return p, err
 }
@@ -110,10 +110,19 @@ func NormalizePage(p ArtifactPage) (ArtifactPage, error) {
 	return p, nil
 }
 
-// SetPage replaces an artifact's page, except its key. Whoever may write in the project may
-// also open its artifacts to anyone.
+// SetPage replaces an artifact's page, except its key.
 func (a *Artifacts) SetPage(ctx context.Context, actor Principal, projectRef, artifactID string, p ArtifactPage) (ArtifactPage, error) {
 	p, err := NormalizePage(p)
+	if err != nil {
+		return ArtifactPage{}, err
+	}
+	return a.ChangePage(ctx, actor, projectRef, artifactID, p.change())
+}
+
+// ChangePage changes only what c sets on an artifact's page, whatever else changes it
+// meanwhile. Whoever may write in the project may also open its artifacts to anyone.
+func (a *Artifacts) ChangePage(ctx context.Context, actor Principal, projectRef, artifactID string, c PageChange) (ArtifactPage, error) {
+	c, err := c.normalize()
 	if err != nil {
 		return ArtifactPage{}, err
 	}
@@ -121,11 +130,12 @@ func (a *Artifacts) SetPage(ctx context.Context, actor Principal, projectRef, ar
 	if err != nil {
 		return ArtifactPage{}, err
 	}
+	var p ArtifactPage
 	err = a.svc.db.Write(ctx, func(tx *sql.Tx) error {
 		if _, err := resolveWritable(ctx, tx, actor, projectRef); err != nil {
 			return err
 		}
-		p, err = a.svc.setPageTx(ctx, tx, actor, x.ProjectID, x.ID, p)
+		p, err = a.svc.setPageTx(ctx, tx, actor, x.ProjectID, x.ID, c)
 		return err
 	})
 	if err != nil {
@@ -135,7 +145,7 @@ func (a *Artifacts) SetPage(ctx context.Context, actor Principal, projectRef, ar
 	return p, nil
 }
 
-func (s *Service) setPageTx(ctx context.Context, tx *sql.Tx, actor Principal, projectID, artifactID string, p ArtifactPage) (ArtifactPage, error) {
+func (s *Service) setPageTx(ctx context.Context, tx *sql.Tx, actor Principal, projectID, artifactID string, c PageChange) (ArtifactPage, error) {
 	var old ArtifactPage
 	var filename string
 	err := tx.QueryRowContext(ctx, `SELECT g.key, g.visibility, g.title, g.description, r.filename FROM artifact_pages g
@@ -144,7 +154,7 @@ func (s *Service) setPageTx(ctx context.Context, tx *sql.Tx, actor Principal, pr
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
 	}
-	p.Key = old.Key
+	p := c.apply(old)
 	if err != nil || p == old {
 		return p, err
 	}
