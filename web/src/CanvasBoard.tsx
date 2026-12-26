@@ -209,7 +209,7 @@ function ImageBody({ api, projectId, e, b }: { api: Api; projectId: string; e: E
   );
 }
 
-const TYPE_NAME: Record<string, string> = { document: "Note", note: "Private note", finding: "Finding", decision: "Decision", handoff: "Context", skill: "Skill" };
+const TYPE_NAME: Record<string, string> = { document: "Note", note: "Private note", finding: "Finding", decision: "Decision", handoff: "Handoff", skill: "Skill" };
 
 function describeEl(e: El, byId: Map<string, El>, info?: CardInfo) {
   const short = (t?: string) => (t ? `: ${t.length > 80 ? `${t.slice(0, 80)}…` : t}` : "");

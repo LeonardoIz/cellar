@@ -368,6 +368,16 @@ test("a card may cite an entry of another project and names it", async () => {
   expect(posts[0].body.upsert![0]).toMatchObject({ kind: "card", object_id: "scour", revision: 2 });
 });
 
+test("a card that cites a handoff calls it a handoff", async () => {
+  await open();
+  const clip = clipboard();
+  const card = { id: "c", kind: "card", object_id: "h", revision: 1, x: 0, y: 0, width: 260, height: 110 };
+  clip.setData(CLIP, JSON.stringify({ project: "p1", cards: { h: { title: "Order the gauge", type: "handoff", current_revision: 1 } }, elements: [card] }));
+  act(() => el("a").focus());
+  fireEvent.paste(document.activeElement!, { clipboardData: clip });
+  expect(canvasEls().at(-1)!.textContent).toContain("Handoff r1");
+});
+
 test("a paste leaves out what this canvas cannot cite, and refuses a malformed clipboard", async () => {
   await open();
   act(() => el("a").focus());
