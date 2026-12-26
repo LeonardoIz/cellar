@@ -380,6 +380,92 @@ func TestRestoreRejectsDamagedBackups(t *testing.T) {
 	}
 }
 
+func TestRestoreRequiresTheExactTree(t *testing.T) {
+	f := setup(t)
+	pristine := makeBackup(t, f)
+	blob := "blobs/sha256/" + digest("second bytes")
+	mkdir := func(p string) error { return os.Mkdir(p, 0o700) }
+	file := func(p string) error { return os.WriteFile(p, nil, 0o600) }
+	fifo := func(p string) error { return syscall.Mkfifo(p, 0o600) }
+	link := func(p string) error { return os.Symlink(filepath.Join(pristine, blob), p) }
+	for name, c := range map[string]struct {
+		rel  string
+		put  func(string) error // what takes the place of rel
+		want string
+	}{
+		"extra file":           {"blobs/extra", file, "unexpected entry blobs/extra"},
+		"extra directory":      {"extra", mkdir, "unexpected entry extra"},
+		"extra link":           {"extra", link, "unexpected entry extra"},
+		"extra fifo":           {"blobs/sha256/extra", fifo, "unexpected entry blobs/sha256/extra"},
+		"missing file":         {blob, nil, "1 listed files or directories are missing"},
+		"missing directory":    {"blobs", nil, "4 listed files or directories are missing"},
+		"link for a file":      {blob, link, "unexpected entry " + blob},
+		"directory for a file": {blob, mkdir, "unexpected entry " + blob},
+		"fifo for a file":      {"cellar.db", fifo, "unexpected entry cellar.db"},
+		"file for a directory": {"blobs", file, "unexpected entry blobs"},
+		"link for a directory": {"blobs", link, "unexpected entry blobs"},
+		"linked manifest":      {"manifest.json", link, "open manifest.json: "},
+		"manifest directory":   {"manifest.json", mkdir, "manifest.json is not a regular file"},
+		"manifest fifo":        {"manifest.json", fifo, "manifest.json is not a regular file"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := filepath.Join(t.TempDir(), "backup")
+			if err := os.CopyFS(in, os.DirFS(pristine)); err != nil {
+				t.Fatal(err)
+			}
+			p := filepath.Join(in, c.rel)
+			if err := os.RemoveAll(p); err != nil {
+				t.Fatal(err)
+			}
+			if c.put != nil {
+				if err := c.put(p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			data := t.TempDir()
+			if _, err := Restore(f.ctx, in, data); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want ErrInvalid with %q", err, c.want)
+			}
+			assertEmpty(t, data)
+		})
+	}
+}
+
+// A directory of the backup is replaced by a link to itself once the database is copied.
+func TestRestoreSurvivesSwappedDirectories(t *testing.T) {
+	f := setup(t)
+	for name, valid := range map[string]bool{".": true, "blobs": false, "blobs/sha256": false} {
+		t.Run(name, func(t *testing.T) {
+			in := makeBackup(t, f)
+			testHookRestore = func(step string) {
+				if step != "database" {
+					return
+				}
+				p := filepath.Join(in, name)
+				if err := os.Rename(p, p+".moved"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(p+".moved", p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() { testHookRestore = nil })
+			data := t.TempDir()
+			_, err := Restore(f.ctx, in, data)
+			if valid { // the root stays the directory that was opened
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrInvalid) {
+				t.Fatalf("err = %v, want ErrInvalid", err)
+			}
+			assertEmpty(t, data)
+		})
+	}
+}
+
 func TestRestoreRefusesUnsafeDestinations(t *testing.T) {
 	f := setup(t)
 	in := makeBackup(t, f)

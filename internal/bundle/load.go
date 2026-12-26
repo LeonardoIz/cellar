@@ -102,31 +102,15 @@ func (b *Bundle) OpenBlob(ctx context.Context, digest string) (io.ReadCloser, er
 }
 
 func (b *Bundle) openVerified(ctx context.Context, want File) (io.ReadCloser, error) {
-	f, err := b.open(want.Path, 0)
+	f, err := b.open(want.Path)
 	if err != nil {
 		return nil, err
 	}
 	return &verified{ctx: ctx, f: f, want: want, h: sha256.New()}, nil
 }
 
-// open opens rel beneath the bundle root, refusing links, escapes and, unless dir is
-// O_DIRECTORY, anything but a regular file. O_NONBLOCK keeps a FIFO from blocking the open.
-func (b *Bundle) open(rel string, dir int) (*os.File, error) {
-	fd, err := unix.Openat2(int(b.root.Fd()), rel, &unix.OpenHow{
-		Flags:   uint64(unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_NONBLOCK | dir),
-		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
-	})
-	if err != nil {
-		return nil, bad("open %s: %v", rel, err)
-	}
-	f := os.NewFile(uintptr(fd), rel)
-	if dir == 0 {
-		if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
-			f.Close()
-			return nil, bad("%s is not a regular file", rel)
-		}
-	}
-	return f, nil
+func (b *Bundle) open(rel string) (*os.File, error) {
+	return OpenBeneath(int(b.root.Fd()), rel, 0, bad)
 }
 
 // verified passes through at most want.Size bytes and turns EOF into an error unless
@@ -243,7 +227,7 @@ func (l *loader) readJSON(rel string, v any) error {
 	if err := l.ctx.Err(); err != nil {
 		return err
 	}
-	f, err := l.b.open(rel, 0)
+	f, err := l.b.open(rel)
 	if err != nil {
 		return err
 	}
@@ -506,46 +490,7 @@ func (l *loader) tree() error {
 	for _, f := range l.b.blobs {
 		want[f.Path] = false
 	}
-	seen := 0
-	var walk func(dir string) error
-	walk = func(dir string) error {
-		d, err := l.b.open(dir, unix.O_DIRECTORY)
-		if err != nil {
-			return err
-		}
-		defer d.Close()
-		for {
-			if err := l.ctx.Err(); err != nil {
-				return err
-			}
-			entries, err := d.ReadDir(256)
-			for _, e := range entries {
-				rel := path.Join(dir, e.Name())
-				isDir, ok := want[rel]
-				if !ok || isDir != e.IsDir() || !isDir && !e.Type().IsRegular() {
-					return bad("unexpected entry %s", rel)
-				}
-				if seen++; isDir {
-					if err := walk(rel); err != nil {
-						return err
-					}
-				}
-			}
-			if err == io.EOF {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-		}
-	}
-	if err := walk("."); err != nil {
-		return err
-	}
-	if seen != len(want) {
-		return bad("%d listed files or directories are missing", len(want)-seen)
-	}
-	return nil
+	return CheckTree(l.ctx, int(l.b.root.Fd()), want, bad)
 }
 
 // contents verifies every body against its digest and the object rules, and every reference

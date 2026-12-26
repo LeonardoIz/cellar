@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"time"
@@ -227,31 +226,11 @@ func checkEmpty(dir, own string) error {
 	return nil
 }
 
-// openBeneath opens rel inside the backup root, refusing links, escapes and, unless dir is
-// O_DIRECTORY, anything but a regular file. O_NONBLOCK keeps a FIFO from blocking the open.
-func openBeneath(root int, rel string, dir int) (*os.File, error) {
-	fd, err := unix.Openat2(root, rel, &unix.OpenHow{
-		Flags:   uint64(unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_NONBLOCK | dir),
-		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
-	})
-	if err != nil {
-		return nil, invalid("open %s: %v", rel, err)
-	}
-	f := os.NewFile(uintptr(fd), rel)
-	if dir == 0 {
-		if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
-			f.Close()
-			return nil, invalid("%s is not a regular file", rel)
-		}
-	}
-	return f, nil
-}
-
 // readManifest reads manifest.json, requires the exact bytes Create writes for its value
 // and checks the format, version, schema version and generated paths.
 func readManifest(ctx context.Context, root int) (Manifest, error) {
 	var m Manifest
-	f, err := openBeneath(root, "manifest.json", 0)
+	f, err := bundle.OpenBeneath(root, "manifest.json", 0, invalid)
 	if err != nil {
 		return m, err
 	}
@@ -302,52 +281,13 @@ func checkTree(ctx context.Context, root int, m Manifest) error {
 	for _, f := range m.Blobs {
 		want[f.Path] = false
 	}
-	seen := 0
-	var walk func(dir string) error
-	walk = func(dir string) error {
-		d, err := openBeneath(root, dir, unix.O_DIRECTORY)
-		if err != nil {
-			return err
-		}
-		defer d.Close()
-		for {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			entries, err := d.ReadDir(256)
-			for _, e := range entries {
-				rel := path.Join(dir, e.Name())
-				isDir, ok := want[rel]
-				if !ok || isDir != e.IsDir() || !isDir && !e.Type().IsRegular() {
-					return invalid("unexpected entry %s", rel)
-				}
-				if seen++; isDir {
-					if err := walk(rel); err != nil {
-						return err
-					}
-				}
-			}
-			if err == io.EOF {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-		}
-	}
-	if err := walk("."); err != nil {
-		return err
-	}
-	if seen != len(want) {
-		return invalid("%d listed files or directories are missing", len(want)-seen)
-	}
-	return nil
+	return bundle.CheckTree(ctx, root, want, invalid)
 }
 
 // copyVerified copies want from the backup root to a new file at dst with mode perm, syncs
 // it, and fails unless the bytes have the recorded size and SHA-256.
 func copyVerified(ctx context.Context, root int, want bundle.File, dst string, perm os.FileMode) error {
-	src, err := openBeneath(root, want.Path, 0)
+	src, err := bundle.OpenBeneath(root, want.Path, 0, invalid)
 	if err != nil {
 		return err
 	}
