@@ -182,7 +182,7 @@ func TestArtifactExportLimits(t *testing.T) {
 }
 
 // TestArtifactMetadata lists and reads artifact metadata over MCP: pages are bounded,
-// no bytes or links appear, artifacts stay in their project and a revocation applies at once.
+// no bytes or links appear and artifacts stay in their project.
 func TestArtifactMetadata(t *testing.T) {
 	e := setup(t)
 	ctx, o := e.ctx, e.owner

@@ -126,7 +126,6 @@ func TestCanvasRelay(t *testing.T) {
 		t.Fatalf("B canvases %+v", list)
 	}
 	var page canvasPage
-	page = canvasPage{}
 	ok(t, b, "execute", exec("canvases.read", map[string]any{"project": pj, "object_id": cv.ObjectID, "limit": 3}), &page)
 	if page.TotalElements != 4 || len(page.Elements) != 3 || page.NextOffset != 3 || page.Elements[1].Revision != 1 || len(page.References) != 1 {
 		t.Fatalf("page 1 %+v", page)
@@ -171,7 +170,7 @@ func TestCanvasRelay(t *testing.T) {
 	if obj.Format != "canvas" || len(obj.Fields) != 0 || strings.Contains(raw, `\"elements\"`) || !strings.Contains(obj.Body, "Far away") {
 		t.Fatalf("read canvas: %s", raw)
 	}
-	if c, _ := call(t, b, "context", map[string]any{"project": pj, "task": "pump board"}); strings.Contains(c, `elements`) || strings.Contains(c, "Secret sticky") {
+	if c := ok(t, b, "context", map[string]any{"project": pj, "task": "pump board"}, nil); strings.Contains(c, `elements`) || strings.Contains(c, "Secret sticky") {
 		t.Fatalf("context: %s", c)
 	}
 
