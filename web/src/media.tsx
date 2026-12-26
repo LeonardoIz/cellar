@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, p, type Api, type Artifact, type ArtifactPreview } from "./api";
 import { art, fileSize, uploadError } from "./artifacts";
 import { MAGIC, MAX_PREVIEW, verifiedRaster } from "./CanvasBoard";
-import { message, useLoad } from "./ui";
+import { message, useLoad, useMounted, useUnsavedWarning } from "./ui";
 
 // Project media in Markdown. ![alt](attachments/<sha256>/<filename>) names exact bytes and survives export and import;
 // ![alt](attachments/<filename>) names the one artifact with that current filename. The server resolves both strictly
@@ -132,18 +132,9 @@ export function useAttach(target: AttachTarget | undefined, insert: (a: Artifact
   const [agreed, setAgreed] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const sending = items.some((i) => i.state === "sending");
-  const live = useRef(true);
+  const live = useMounted();
   const staged = useRef(0);
-  useEffect(() => {
-    live.current = true;
-    return () => { live.current = false; };
-  }, []);
-  useEffect(() => {
-    if (!sending) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    addEventListener("beforeunload", warn);
-    return () => removeEventListener("beforeunload", warn);
-  }, [sending]);
+  useUnsavedWarning(sending);
 
   async function stage(files: File[]) {
     if (!files.length || sending) return;
