@@ -67,7 +67,7 @@ type trashOut struct {
 }
 
 type trashIn struct {
-	ID string `json:"id" jsonschema:"ID of the project or artifact, from trash.list"`
+	ID string `json:"id" jsonschema:"ID from trash.list"`
 }
 
 type restoredOut struct {
