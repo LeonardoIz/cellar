@@ -123,6 +123,10 @@ const ICONS = {
   eye: <><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" /><circle cx="8" cy="8" r="2" /></>,
   book: <path d="M8 4.2C6.6 3 4.5 2.7 2 2.9v9.6c2.5-.2 4.6.1 6 1.3 1.4-1.2 3.5-1.5 6-1.3V2.9c-2.5-.2-4.6.1-6 1.3Zm0 0v9.6" />,
   attach: <path d="m13 7.5-5.3 5.3a3.2 3.2 0 0 1-4.5-4.5l5.6-5.6a2.1 2.1 0 0 1 3 3l-5.6 5.6a1 1 0 0 1-1.5-1.5L9.9 4.6" />,
+  upload: <path d="M8 11V2.5M4.5 6 8 2.5 11.5 6M2.5 10.5v3h11v-3" />,
+  download: <path d="M8 2.5V11M4.5 7.5 8 11l3.5-3.5M2.5 13.5h11" />,
+  grid: <><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></>,
+  rows: <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />,
   list: <path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01" />,
 };
 export type IconName = keyof typeof ICONS;

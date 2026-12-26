@@ -3,7 +3,7 @@ import { ApiError, p, type Api, type Artifact, type ArtifactPreview, type Grant 
 import { MAX_PREVIEW, RASTER, rasterImage, verifiedRaster } from "./CanvasBoard";
 import { Markdown } from "./markdown";
 import { Player } from "./media";
-import { message, timeFormat, useLoad, useMounted, useUnsavedWarning } from "./ui";
+import { Icon, message, timeFormat, useLoad, useMounted, useUnsavedWarning } from "./ui";
 
 // Artifact bytes reach the application origin only as base64 inside JSON (/content). They are shown as React text,
 // a verified raster data URL, or static HTML inside a sandboxed, scriptless frame. Everything else is a download.
@@ -462,16 +462,4 @@ export function TemporaryLinks({ api, projectId, a }: { api: Api; projectId: str
       </div>
     </details>
   );
-}
-
-// ---------- Icons ----------
-
-const ICONS = {
-  upload: <path d="M8 11V2.5M4.5 6 8 2.5 11.5 6M2.5 10.5v3h11v-3" />,
-  download: <path d="M8 2.5V11M4.5 7.5 8 11l3.5-3.5M2.5 13.5h11" />,
-  grid: <><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></>,
-  list: <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />,
-};
-export function Icon({ name }: { name: keyof typeof ICONS }) {
-  return <svg className="icon" aria-hidden="true" viewBox="0 0 16 16">{ICONS[name]}</svg>;
 }
