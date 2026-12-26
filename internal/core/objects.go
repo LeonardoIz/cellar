@@ -192,10 +192,10 @@ type Change struct {
 	Closed bool `json:"closed,omitempty"`
 	// Historical marks a superseded entry.
 	Historical bool `json:"historical,omitempty"`
-	// Excerpt is a short plain-text line from a current, non-removed entry, set only by
-	// ListObjectsWithExcerpts.
+	// Excerpt is a short plain-text line from a current, non-removed entry, set only
+	// when Excerpts is true.
 	Excerpt string `json:"excerpt,omitempty"`
-	// CitedBy is as in Object, set only by ListObjectsWithExcerpts.
+	// CitedBy is as in Object, set only when Excerpts is true.
 	CitedBy int `json:"cited_by,omitempty"`
 }
 
@@ -947,12 +947,6 @@ const (
 // one type. Removed objects are left out unless includeRemoved is set.
 func (s *Service) ListObjects(ctx context.Context, actor Principal, projectRef, typ string, includeRemoved bool) ([]Change, error) {
 	return s.ListObjectsPage(ctx, actor, projectRef, ListOptions{Type: typ, IncludeRemoved: includeRemoved})
-}
-
-// ListObjectsWithExcerpts is ListObjects with a short plain-text Excerpt on each entry
-// that is not removed, read in the same single query.
-func (s *Service) ListObjectsWithExcerpts(ctx context.Context, actor Principal, projectRef, typ string, includeRemoved bool) ([]Change, error) {
-	return s.ListObjectsPage(ctx, actor, projectRef, ListOptions{Type: typ, IncludeRemoved: includeRemoved, Excerpts: true})
 }
 
 // ListOptions narrows ListObjectsPage. The zero value lists every current object.

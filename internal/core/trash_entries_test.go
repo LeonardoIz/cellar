@@ -25,7 +25,7 @@ func TestDeletedEntries(t *testing.T) {
 	if n := must(e.svc.GetObject(ctx, e.a, "alpha", doc.ID, 0)).CitedBy; n != 1 {
 		t.Fatalf("cited by %d for a client, which must not count private notes", n)
 	}
-	for _, c := range must(e.svc.ListObjectsWithExcerpts(ctx, e.a, "alpha", "", false)) {
+	for _, c := range must(e.svc.ListObjectsPage(ctx, e.a, "alpha", ListOptions{Excerpts: true})) {
 		if want := map[string]int{doc.ID: 1}[c.ObjectID]; c.CitedBy != want {
 			t.Fatalf("%s listed as cited by %d, want %d", c.Title, c.CitedBy, want)
 		}

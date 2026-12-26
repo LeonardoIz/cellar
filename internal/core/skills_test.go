@@ -68,7 +68,7 @@ func TestSkills(t *testing.T) {
 	if e := must(f.svc.RestoreGlobal(ctx, f.owner, g.ID, "", 2)); e.Description != "Publish a site" || e.Body != body {
 		t.Fatalf("restored %+v", e)
 	}
-	list := must(f.svc.ListObjectsWithExcerpts(ctx, f.owner, "hs", TypeSkill, false))
+	list := must(f.svc.ListObjectsPage(ctx, f.owner, "hs", ListOptions{Type: TypeSkill, Excerpts: true}))
 	i := slices.IndexFunc(list, func(c Change) bool { return c.ObjectID == own.ID })
 	if len(list) != 3 || list[i].Excerpt != "Take a reading" || list[i].Description != "Take a **reading**" {
 		t.Fatalf("listed %+v", list)

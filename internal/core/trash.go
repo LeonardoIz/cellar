@@ -34,7 +34,6 @@ const inLiveProject = `EXISTS (SELECT 1 FROM projects live WHERE live.id = o.pro
 
 // What the trash holds.
 const (
-	trashProject  = "project"
 	trashArtifact = "artifact"
 	trashObject   = "object"
 	trashGlobal   = "global"
