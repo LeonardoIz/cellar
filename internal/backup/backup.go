@@ -188,26 +188,8 @@ func copyBlobs(ctx context.Context, bs *blobs.Store, tmp string) ([]bundle.File,
 		return nil, err
 	}
 	defer ro.Close()
-	rows, err := ro.QueryContext(ctx, `SELECT digest, min(size), max(size) FROM artifact_revisions GROUP BY digest ORDER BY digest`)
+	files, err := listBlobs(ctx, ro, fmt.Errorf)
 	if err != nil {
-		return nil, err
-	}
-	files := []bundle.File{}
-	for rows.Next() {
-		var f bundle.File
-		var max int64
-		if err := rows.Scan(&f.SHA256, &f.Size, &max); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if f.Size != max {
-			rows.Close()
-			return nil, fmt.Errorf("blob %s is recorded with different sizes", f.SHA256)
-		}
-		f.Path = "blobs/sha256/" + f.SHA256
-		files = append(files, f)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
 	for _, d := range []string{"blobs", "blobs/sha256"} {
@@ -245,6 +227,30 @@ func copyBlobs(ctx context.Context, bs *blobs.Store, tmp string) ([]bundle.File,
 		}
 	}
 	return files, nil
+}
+
+// listBlobs returns, sorted by digest and never nil, the file of every blob that the artifact
+// revisions in db record. A blob recorded with different sizes fails with an error from fail.
+func listBlobs(ctx context.Context, db *sql.DB, fail func(string, ...any) error) ([]bundle.File, error) {
+	rows, err := db.QueryContext(ctx, `SELECT digest, min(size), max(size) FROM artifact_revisions GROUP BY digest ORDER BY digest`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	files := []bundle.File{}
+	for rows.Next() {
+		var f bundle.File
+		var max int64
+		if err := rows.Scan(&f.SHA256, &f.Size, &max); err != nil {
+			return nil, err
+		}
+		if f.Size != max {
+			return nil, fail("blob %s is recorded with different sizes", f.SHA256)
+		}
+		f.Path = "blobs/sha256/" + f.SHA256
+		files = append(files, f)
+	}
+	return files, rows.Err()
 }
 
 // writeFile creates a new owner-only file at path, fills it from r and syncs it.
