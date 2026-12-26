@@ -198,7 +198,7 @@ func (s *Store) Collect(ctx context.Context, now time.Time, referenced func(ctx 
 	if err := sweep(ctx, root, "staging", cutoff, isStagingName, nil, &st.Staging, &st.Bytes); err != nil {
 		return st, err
 	}
-	return st, sweep(ctx, root, "sha256", cutoff, validDigest, referenced, &st.Blobs, &st.Bytes)
+	return st, sweep(ctx, root, "sha256", cutoff, ValidDigest, referenced, &st.Blobs, &st.Bytes)
 }
 
 // sweep removes regular files in the directory name under root whose name matches and
@@ -283,7 +283,7 @@ func (s *Store) Put(ctx context.Context, r io.Reader, maxSize int64) (Blob, erro
 	if readLimit < math.MaxInt64 {
 		readLimit++
 	}
-	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(ctxReader{ctx, r}, readLimit))
+	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(ContextReader(ctx, r), readLimit))
 	if err != nil {
 		return Blob{}, err
 	}
@@ -309,7 +309,7 @@ func (s *Store) Put(ctx context.Context, r io.Reader, maxSize int64) (Blob, erro
 	if err := os.Link(tmpName, s.path(b.Digest)); err != nil && !errors.Is(err, os.ErrExist) {
 		return Blob{}, err
 	}
-	if err := syncDir(s.objects); err != nil {
+	if err := SyncDir(s.objects); err != nil {
 		return Blob{}, err
 	}
 	return b, nil
@@ -318,7 +318,7 @@ func (s *Store) Put(ctx context.Context, r io.Reader, maxSize int64) (Blob, erro
 // Open returns the blob with the given digest for reading.
 // It returns an error wrapping fs.ErrNotExist if the blob is absent.
 func (s *Store) Open(digest string) (*os.File, error) {
-	if !validDigest(digest) {
+	if !ValidDigest(digest) {
 		return nil, ErrInvalidDigest
 	}
 	return os.Open(s.path(digest))
@@ -326,7 +326,8 @@ func (s *Store) Open(digest string) (*os.File, error) {
 
 func (s *Store) path(digest string) string { return filepath.Join(s.objects, digest) }
 
-func validDigest(d string) bool {
+// ValidDigest reports whether d is a SHA-256 digest in lowercase hex.
+func ValidDigest(d string) bool {
 	if len(d) != sha256.Size*2 {
 		return false
 	}
@@ -338,7 +339,8 @@ func validDigest(d string) bool {
 	return true
 }
 
-func syncDir(dir string) error {
+// SyncDir makes the entries of directory dir durable.
+func SyncDir(dir string) error {
 	f, err := os.Open(dir)
 	if err != nil {
 		return err
@@ -350,8 +352,10 @@ func syncDir(dir string) error {
 	return err
 }
 
-// ctxReader stops reading once ctx is done.
+// ContextReader returns a reader of r that fails once ctx is done.
 // shortcut: a Read already blocked in the underlying reader is not interrupted; callers must close the source on cancel if it can block indefinitely.
+func ContextReader(ctx context.Context, r io.Reader) io.Reader { return ctxReader{ctx, r} }
+
 type ctxReader struct {
 	ctx context.Context
 	r   io.Reader

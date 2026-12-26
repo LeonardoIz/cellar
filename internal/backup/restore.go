@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/LeonardoIz/cellar/internal/blobs"
 	"github.com/LeonardoIz/cellar/internal/bundle"
 	"github.com/LeonardoIz/cellar/internal/store"
 )
@@ -92,7 +93,7 @@ func Restore(ctx context.Context, in, dataDir string) (m Manifest, err error) {
 		}
 	}()
 	// The staging directory is the pending-restore marker: make its entry durable first.
-	if err := bundle.SyncDir(data); err != nil {
+	if err := blobs.SyncDir(data); err != nil {
 		return m, err
 	}
 
@@ -128,7 +129,7 @@ func Restore(ctx context.Context, in, dataDir string) (m Manifest, err error) {
 		return m, &os.LinkError{Op: "publish", Old: filepath.Join(tmp, "blobs"), New: filepath.Join(data, "blobs"), Err: err}
 	}
 	published = filepath.Join(data, "blobs")
-	if err := bundle.SyncDir(data); err != nil {
+	if err := blobs.SyncDir(data); err != nil {
 		return m, err
 	}
 	hook("published blobs")
@@ -143,10 +144,10 @@ func Restore(ctx context.Context, in, dataDir string) (m Manifest, err error) {
 	hook("published database")
 	// Persist the database rename before removing the pending-restore marker.
 	// If the sync fails, leave the marker in place and never roll back the blobs.
-	if err := bundle.SyncDir(data); err != nil {
+	if err := blobs.SyncDir(data); err != nil {
 		return m, fmt.Errorf("cannot sync restored database directory, marker retained at %s: %w", tmp, err)
 	}
-	return m, errors.Join(os.Remove(tmp), bundle.SyncDir(data))
+	return m, errors.Join(os.Remove(tmp), blobs.SyncDir(data))
 }
 
 func hook(step string) {
@@ -255,7 +256,7 @@ func readManifest(ctx context.Context, root int) (Manifest, error) {
 		return m, err
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(ctxReader{ctx, f}, maxManifest+1))
+	b, err := io.ReadAll(io.LimitReader(blobs.ContextReader(ctx, f), maxManifest+1))
 	if err != nil {
 		return m, err
 	}
@@ -281,23 +282,18 @@ func readManifest(ctx context.Context, root int) (Manifest, error) {
 	if _, err := time.Parse(time.RFC3339Nano, m.CreatedAt); err != nil {
 		return m, invalid("created_at: %v", err)
 	}
-	if d := m.Database; d.Path != "cellar.db" || !validDigest(d.SHA256) || d.Size <= 0 {
+	if d := m.Database; d.Path != "cellar.db" || !blobs.ValidDigest(d.SHA256) || d.Size <= 0 {
 		return m, invalid("invalid database entry")
 	}
 	if m.Blobs == nil {
 		return m, invalid("the blob list is required")
 	}
 	for i, f := range m.Blobs {
-		if !validDigest(f.SHA256) || f.Path != "blobs/sha256/"+f.SHA256 || f.Size < 0 || i > 0 && f.SHA256 <= m.Blobs[i-1].SHA256 {
+		if !blobs.ValidDigest(f.SHA256) || f.Path != "blobs/sha256/"+f.SHA256 || f.Size < 0 || i > 0 && f.SHA256 <= m.Blobs[i-1].SHA256 {
 			return m, invalid("manifest blob %d: digests must be valid, unique, sorted and at their generated path", i+1)
 		}
 	}
 	return m, nil
-}
-
-func validDigest(d string) bool {
-	b, err := hex.DecodeString(d)
-	return err == nil && len(b) == sha256.Size && hex.EncodeToString(b) == d
 }
 
 // checkTree requires exactly the manifest's files and their directories, nothing else.
@@ -362,7 +358,7 @@ func copyVerified(ctx context.Context, root int, want bundle.File, dst string, p
 	}
 	h := sha256.New()
 	// Read one byte past the size to detect a longer file.
-	n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(ctxReader{ctx, src}, want.Size+1))
+	n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(blobs.ContextReader(ctx, src), want.Size+1))
 	if err == nil && (n != want.Size || hex.EncodeToString(h.Sum(nil)) != want.SHA256) {
 		err = invalid("%s does not match its recorded size and SHA-256", want.Path)
 	}

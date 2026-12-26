@@ -235,7 +235,7 @@ func Export(ctx context.Context, db *sql.DB, bs *blobs.Store, dataDir, out strin
 	if err := unix.Renameat2(unix.AT_FDCWD, tmp, unix.AT_FDCWD, out, unix.RENAME_NOREPLACE); err != nil {
 		return sum, &os.LinkError{Op: "publish", Old: tmp, New: out, Err: err}
 	}
-	return sum, SyncDir(filepath.Dir(out))
+	return sum, blobs.SyncDir(filepath.Dir(out))
 }
 
 // FreshDestination returns out as a clean absolute path after checking that it does not
@@ -621,7 +621,7 @@ func loadArtifacts(ctx context.Context, tx *sql.Tx, projectID string) ([]*Artifa
 		if !safeID(a.ID) {
 			return nil, fmt.Errorf("artifact ID %q has an unexpected form", a.ID)
 		}
-		if !validDigest(r.Blob.SHA256) {
+		if !blobs.ValidDigest(r.Blob.SHA256) {
 			return nil, fmt.Errorf("artifact %s revision %d has an invalid digest", a.ID, r.Revision)
 		}
 		r.Blob.Path = blobPath(r.Blob.SHA256)
@@ -649,7 +649,7 @@ func (w *writer) copyBlob(ctx context.Context, bs *blobs.Store, want File) error
 		return fmt.Errorf("blob %s unavailable: %w", want.SHA256, err)
 	}
 	defer f.Close()
-	got, err := w.writeFile(want.Path, ctxReader{ctx, f})
+	got, err := w.writeFile(want.Path, blobs.ContextReader(ctx, f))
 	if err != nil {
 		return err
 	}
@@ -705,21 +705,8 @@ func SyncTree(root string) error {
 		if err != nil || !d.IsDir() {
 			return err
 		}
-		return SyncDir(path)
+		return blobs.SyncDir(path)
 	})
-}
-
-// SyncDir makes the entries of directory dir durable.
-func SyncDir(dir string) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	err = f.Sync()
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	return err
 }
 
 // Generated bundle paths. Loading accepts no other spelling.
@@ -748,29 +735,4 @@ func safeID(id string) bool {
 		}
 	}
 	return true
-}
-
-func validDigest(d string) bool {
-	if len(d) != 64 {
-		return false
-	}
-	for _, c := range []byte(d) {
-		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f') {
-			return false
-		}
-	}
-	return true
-}
-
-// ctxReader stops reading once ctx is done.
-type ctxReader struct {
-	ctx context.Context
-	r   io.Reader
-}
-
-func (c ctxReader) Read(p []byte) (int, error) {
-	if err := c.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return c.r.Read(p)
 }

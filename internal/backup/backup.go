@@ -115,7 +115,7 @@ func Create(ctx context.Context, db *sql.DB, bs *blobs.Store, dataDir, out strin
 	if err := unix.Renameat2(unix.AT_FDCWD, tmp, unix.AT_FDCWD, out, unix.RENAME_NOREPLACE); err != nil {
 		return m, &os.LinkError{Op: "publish", Old: tmp, New: out, Err: err}
 	}
-	return m, bundle.SyncDir(filepath.Dir(out))
+	return m, blobs.SyncDir(filepath.Dir(out))
 }
 
 // copyDatabase copies db to a new owner-only file at path from one pinned read snapshot,
@@ -230,7 +230,7 @@ func copyBlobs(ctx context.Context, bs *blobs.Store, tmp string) ([]bundle.File,
 			return nil, fmt.Errorf("blob %s is not a regular file of the recorded size", want.SHA256)
 		}
 		dst := filepath.Join(tmp, filepath.FromSlash(want.Path))
-		err = writeFile(dst, ctxReader{ctx, io.LimitReader(src, want.Size)})
+		err = writeFile(dst, blobs.ContextReader(ctx, io.LimitReader(src, want.Size)))
 		src.Close()
 		if err != nil {
 			return nil, err
@@ -267,22 +267,9 @@ func hashFile(ctx context.Context, path, rel string) (bundle.File, error) {
 	}
 	defer f.Close()
 	h := sha256.New()
-	n, err := io.Copy(h, ctxReader{ctx, f})
+	n, err := io.Copy(h, blobs.ContextReader(ctx, f))
 	if err != nil {
 		return bundle.File{}, err
 	}
 	return bundle.File{Path: rel, SHA256: hex.EncodeToString(h.Sum(nil)), Size: n}, nil
-}
-
-// ctxReader stops reading once ctx is done.
-type ctxReader struct {
-	ctx context.Context
-	r   io.Reader
-}
-
-func (c ctxReader) Read(p []byte) (int, error) {
-	if err := c.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return c.r.Read(p)
 }

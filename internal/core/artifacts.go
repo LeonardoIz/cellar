@@ -383,7 +383,7 @@ func (a *Artifacts) Resolve(ctx context.Context, actor Principal, projectRef, re
 	digest, name, pinned := strings.Cut(rest, "/")
 	if !pinned {
 		name = digest
-	} else if !isDigest(digest) {
+	} else if !blobs.ValidDigest(digest) {
 		return Artifact{}, fmt.Errorf("%w: use attachments/<filename> or attachments/<sha256>/<filename> with a lowercase hex SHA-256", ErrInvalid)
 	}
 	if err := validFilename(name); err != nil {
@@ -408,18 +408,6 @@ func (a *Artifacts) Resolve(ctx context.Context, actor Principal, projectRef, re
 		return Artifact{}, fmt.Errorf("%w: several artifacts in this project are named %q; refer to one as attachments/<sha256>/%s", ErrConflict, name, name)
 	}
 	return list[0], nil
-}
-
-func isDigest(s string) bool {
-	if len(s) != sha256.Size*2 {
-		return false
-	}
-	for _, c := range s {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
 }
 
 // MaxContentBytes bounds the revision bytes Content returns in memory.
