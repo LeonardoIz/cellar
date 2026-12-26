@@ -410,5 +410,3 @@ export function extent(els: El[]): Box | null {
   const [x, y] = [Math.min(b.x, ...points.map((p) => p.x)), Math.min(b.y, ...points.map((p) => p.y))];
   return { x, y, w: Math.max(b.x + b.w, ...points.map((p) => p.x)) - x, h: Math.max(b.y + b.h, ...points.map((p) => p.y)) - y };
 }
-
-export const slug = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "canvas";

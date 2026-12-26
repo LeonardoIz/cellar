@@ -77,12 +77,10 @@ test("an image is placed in its own shape, inside the default space for one", ()
   expect(M.imageSize(100, 50)).toEqual({ width: 100, height: 50 });
 });
 
-test("make centres a new element and gives each kind sensible defaults; slug names exports", () => {
+test("make centres a new element and gives each kind sensible defaults", () => {
   expect(M.make("sticky", 100, 100)).toMatchObject({ kind: "sticky", x: 0, y: 20, width: 200, height: 160, color: "yellow" });
   expect(M.make("shape", 0, 0).shape).toBe("rectangle");
   expect(M.make("text", 0, 0).id).toMatch(/^text-[0-9a-f]{8}$/);
-  expect(M.slug("Pier 4: layout!")).toBe("pier-4-layout");
-  expect(M.slug("¡¿")).toBe("canvas");
 });
 
 test("a copied group brings its members and inner connectors; a copied member stays in its group", () => {

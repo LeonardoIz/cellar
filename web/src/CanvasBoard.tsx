@@ -3,7 +3,7 @@ import { p, type Api, type Artifact, type ArtifactPreview, type Change, type Pro
 import { ProjectSelect } from "./References";
 import * as M from "./canvasModel";
 import type { El } from "./canvasModel";
-import { LABEL, Loaded, message, TypeTag, useLoad } from "./ui";
+import { LABEL, Loaded, message, slugify, TypeTag, useLoad } from "./ui";
 
 // What a card shows about the entry it cites. Unknown when the server did not resolve it (no access, not saved yet).
 export type CardInfo = { title: string; type: string; current_revision: number; removed?: boolean; project?: string }; // project: the name of another one
@@ -600,7 +600,7 @@ export function CanvasBoard({ api, projectId, title, elements, cardInfo, readOnl
 
   async function exportAs(kind: "png" | "svg" | "json") {
     setMenu(null);
-    const name = M.slug(title);
+    const name = slugify(title) || "canvas";
     try {
       if (kind === "json") {
         const doc = { version: 1, elements: elements.map(M.clean) };
