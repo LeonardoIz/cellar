@@ -28,6 +28,42 @@ type ArtifactPage struct {
 	Description string `json:"description"`
 }
 
+// PageChange is what a write sets on an artifact's page. An omitted field stays as it is.
+type PageChange struct {
+	Visibility  string  `json:"visibility,omitempty"`
+	Title       *string `json:"title,omitempty"`
+	Description *string `json:"description,omitempty"`
+}
+
+// Apply returns p with the change made.
+func (c PageChange) Apply(p ArtifactPage) ArtifactPage {
+	if c.Visibility != "" {
+		p.Visibility = c.Visibility
+	}
+	if c.Title != nil {
+		p.Title = *c.Title
+	}
+	if c.Description != nil {
+		p.Description = *c.Description
+	}
+	return p
+}
+
+// normalize returns c with its values as SetPage would store them.
+func (c PageChange) normalize() (PageChange, error) {
+	p, err := NormalizePage(c.Apply(ArtifactPage{Visibility: PagePrivate}))
+	if c.Visibility != "" {
+		c.Visibility = p.Visibility
+	}
+	if c.Title != nil {
+		c.Title = &p.Title
+	}
+	if c.Description != nil {
+		c.Description = &p.Description
+	}
+	return c, err
+}
+
 // PageEntry is one artifact at its current revision with its page.
 type PageEntry struct {
 	Artifact Artifact
@@ -45,8 +81,12 @@ func (a *Artifacts) Page(ctx context.Context, actor Principal, projectRef, artif
 	if err != nil {
 		return ArtifactPage{}, err
 	}
+	return readPage(ctx, a.svc.db.Read, x.ID)
+}
+
+func readPage(ctx context.Context, q querier, artifactID string) (ArtifactPage, error) {
 	var p ArtifactPage
-	err = a.svc.db.Read.QueryRowContext(ctx, `SELECT key, visibility, title, description FROM artifact_pages WHERE artifact_id = ?`, x.ID).
+	err := q.QueryRowContext(ctx, `SELECT key, visibility, title, description FROM artifact_pages WHERE artifact_id = ?`, artifactID).
 		Scan(&p.Key, &p.Visibility, &p.Title, &p.Description)
 	return p, err
 }

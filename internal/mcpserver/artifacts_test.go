@@ -343,6 +343,47 @@ func TestArtifactPublish(t *testing.T) {
 	fails(t, a, "execute", exec("artifacts.page", map[string]any{"project": "scratch", "artifact_id": s.ArtifactID}), "forbidden:")
 }
 
+// Repeating a write or an upload answers with the page as the owner has left it since.
+func TestArtifactRetryKeepsPagePrivate(t *testing.T) {
+	e := setupWith(t, 2<<20, true)
+	must(e.svc.CreateProject(e.ctx, e.owner, "scratch", "Scratch"))
+	a := e.connect("Client A")
+	in := map[string]any{"project": "scratch", "filename": "x.txt", "visibility": "unlisted", "title": "X"}
+	var link artifactops.Upload
+	ok(t, a, "execute", exec("artifacts.upload", in), &link)
+	in["content"], in["idempotency_key"] = "x", "k"
+	for name, store := range map[string]func() artifactops.Stored{
+		"write": func() (s artifactops.Stored) {
+			ok(t, a, "execute", exec("artifacts.write", in), &s)
+			return s
+		},
+		"upload": func() (s artifactops.Stored) {
+			res := must(http.DefaultClient.Do(must(http.NewRequest("PUT", link.URL, strings.NewReader("x")))))
+			defer res.Body.Close()
+			if err := json.NewDecoder(res.Body).Decode(&s); err != nil || res.StatusCode != http.StatusCreated {
+				t.Fatalf("upload %d: %v", res.StatusCode, err)
+			}
+			return s
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := store()
+			if s.Page.Visibility != "unlisted" || s.Page.Title != "X" {
+				t.Fatalf("page %+v", s.Page)
+			}
+			must(e.arts.SetPage(e.ctx, e.owner, "scratch", s.ArtifactID, core.ArtifactPage{Visibility: core.PagePrivate}))
+			want := s
+			want.Page.Visibility, want.Page.Title = "private", ""
+			if again := store(); again != want {
+				t.Fatalf("retry %+v, want %+v", again, want)
+			}
+			if status, _ := fetch(t, s.Page.URL); status != http.StatusNotFound {
+				t.Fatalf("a retry opened a private page: %d", status)
+			}
+		})
+	}
+}
+
 // Without a public address there are no upload links, and inline text still works.
 func TestArtifactPublishWithoutAddress(t *testing.T) {
 	e := setup(t)

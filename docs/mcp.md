@@ -92,7 +92,7 @@ An example, recording a decision that cites one section of a report:
 ### Safe writes
 
 - Updates need `expected_revision`, the revision the agent last read. If the entry changed since, the call fails with `conflict:` and names the current revision.
-- With an `idempotency_key`, repeating a call returns the first result and writes nothing new. Use it to retry when no answer arrives.
+- With an `idempotency_key`, repeating a call returns the first result and writes nothing new. Use it to retry when no answer arrives. Repeating `artifacts.write` or an upload does not change the page again: the answer has the page as it is now.
 
 ## Skills
 

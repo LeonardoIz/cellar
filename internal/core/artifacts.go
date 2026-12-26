@@ -47,10 +47,11 @@ type Artifact struct {
 }
 
 // ArtifactInput is the metadata of a new artifact revision. An empty MediaType is
-// stored as application/octet-stream.
+// stored as application/octet-stream. Page changes the artifact's page along with it.
 type ArtifactInput struct {
-	Filename  string `json:"filename"`
-	MediaType string `json:"media_type,omitempty"`
+	Filename  string     `json:"filename"`
+	MediaType string     `json:"media_type,omitempty"`
+	Page      PageChange `json:"-"`
 }
 
 // Artifacts stores artifact metadata in SQLite and bytes in a blob store.
@@ -93,7 +94,7 @@ func (a *Artifacts) MaxBytes() int64 { return a.maxBytes }
 
 // Create stores r as revision 1 of a new artifact in a project. With a non-empty
 // idemKey, retrying the same request with the same bytes returns the original result;
-// reusing the key for different metadata, bytes or target fails with ErrConflict.
+// reusing the key for different metadata, page change, bytes or target fails with ErrConflict.
 func (a *Artifacts) Create(ctx context.Context, actor Principal, projectRef, idemKey string, in ArtifactInput, r io.Reader) (Artifact, error) {
 	return a.write(ctx, actor, projectRef, "", idemKey, 0, in, r)
 }
@@ -159,7 +160,7 @@ func (a *Artifacts) CheckWrite(ctx context.Context, actor Principal, projectRef,
 }
 
 // write checks access, streams r into the blob store outside the writer lock, then
-// checks access again and records the revision in one transaction. Bytes are durable
+// checks access again and records the revision and its page change in one transaction. Bytes are durable
 // before any row references them. A failed or rejected write may leave an unreferenced
 // blob behind for CollectBlobs.
 func (a *Artifacts) write(ctx context.Context, actor Principal, projectRef, artifactID, idemKey string, expected int, in ArtifactInput, r io.Reader) (Artifact, error) {
@@ -191,11 +192,17 @@ func (a *Artifacts) write(ctx context.Context, actor Principal, projectRef, arti
 	if artifactID != "" {
 		label = "update"
 	}
-	req, err := json.Marshal([]any{p.ID, label, artifactID, expected, in, b.Digest, b.Size})
+	request := []any{p.ID, label, artifactID, expected, in, b.Digest, b.Size}
+	req, err := json.Marshal(append(request, in.Page))
 	if err != nil {
 		return Artifact{}, err
 	}
 	hash := sha256.Sum256(req)
+	// Up to 0.4.0 the hash left the page out, so such a key replays whatever page is asked for.
+	if req, err = json.Marshal(request); err != nil {
+		return Artifact{}, err
+	}
+	pageless := sha256.Sum256(req)
 
 	id, rev, replay := artifactID, 0, false
 	err = a.svc.db.Write(ctx, func(tx *sql.Tx) error {
@@ -212,7 +219,7 @@ func (a *Artifacts) write(ctx context.Context, actor Principal, projectRef, arti
 			err := tx.QueryRowContext(ctx, `SELECT request_hash, artifact_id, revision FROM artifact_idempotency WHERE principal_id = ? AND key = ?`,
 				actor.ID, idemKey).Scan(&stored, &id, &rev)
 			if err == nil {
-				if !bytes.Equal(stored, hash[:]) {
+				if !bytes.Equal(stored, hash[:]) && !bytes.Equal(stored, pageless[:]) {
 					return fmt.Errorf("%w: idempotency key was already used for a different request", ErrConflict)
 				}
 				replay = true
@@ -257,6 +264,15 @@ func (a *Artifacts) write(ctx context.Context, actor Principal, projectRef, arti
 			(artifact_id, revision, filename, declared_media_type, digest, size, author_id, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, rev, in.Filename, in.MediaType, b.Digest, b.Size, actor.ID, now); err != nil {
 			return err
+		}
+		if in.Page != (PageChange{}) {
+			page, err := readPage(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if _, err := a.svc.setPageTx(ctx, tx, actor, p.ID, id, in.Page.Apply(page)); err != nil {
+				return err
+			}
 		}
 		if idemKey == "" {
 			return nil
@@ -479,9 +495,13 @@ func hidePath(err error) error {
 	return err
 }
 
-// normalizeArtifactInput validates the filename and canonicalizes the declared media type.
+// normalizeArtifactInput validates the filename and canonicalizes the declared media type and page change.
 func normalizeArtifactInput(in ArtifactInput) (ArtifactInput, error) {
 	if err := validFilename(in.Filename); err != nil {
+		return in, err
+	}
+	var err error
+	if in.Page, err = in.Page.normalize(); err != nil {
 		return in, err
 	}
 	if in.MediaType == "" {
