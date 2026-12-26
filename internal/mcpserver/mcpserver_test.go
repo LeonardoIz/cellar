@@ -471,9 +471,8 @@ func TestConcurrentIdentities(t *testing.T) {
 	wg.Wait()
 }
 
-// TestCatalogCompatibility pins the six MCP tools, discover and the input schemas of
-// the five content operations to testdata/catalog.json, recorded before the registry,
-// allows exactly the revisions, global memory, skill, artifact and document modules beside them, and
+// TestCatalogCompatibility pins the tools, five discover entries and selected input schemas
+// to testdata/catalog.json, allows the operations listed in added alongside them, and
 // checks that execute follows access changes made after discover and describe.
 func TestCatalogCompatibility(t *testing.T) {
 	e := setup(t)

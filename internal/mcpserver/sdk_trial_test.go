@@ -234,7 +234,6 @@ func TestSDKCatalogTrial(t *testing.T) {
 	smallSize := len(small[0])
 	large := [][]registry.Operation{catalog(svc), revisions.Operations(svc)}
 	large = append(large, syntheticOps(largeCatalog-smallSize-len(large[1])))
-	tools := map[string]map[int][]byte{"python": {}, "typescript": {}} // canonical tools/list by SDK and size
 	for _, modules := range [][][]registry.Operation{small, large} {
 		reg, size := registry.NewRegistry(), 0
 		for _, m := range modules {
@@ -254,21 +253,12 @@ func TestSDKCatalogTrial(t *testing.T) {
 		for _, sdk := range []string{"python", "typescript"} {
 			t.Run(fmt.Sprintf("%s/%d", sdk, size), func(t *testing.T) {
 				m, list := trialRun(t, svc, owner, dir, python, sdk, srv.URL+"/mcp", size, doc.ID)
-				tools[sdk][size] = list
 				m.MatchesBaseline = bytes.Equal(list, baselineTools)
 				t.Logf("measure %s", must(json.Marshal(m)))
 				if !m.MatchesBaseline {
 					t.Fatal("tools/list differs from the original six-tool catalog")
 				}
 			})
-		}
-	}
-	if t.Failed() {
-		return
-	}
-	for sdk, bySize := range tools {
-		if !bytes.Equal(bySize[smallSize], bySize[largeCatalog]) {
-			t.Fatalf("%s: tools/list differs between %d and %d operations:\n%s\n%s", sdk, smallSize, largeCatalog, bySize[smallSize], bySize[largeCatalog])
 		}
 	}
 }
