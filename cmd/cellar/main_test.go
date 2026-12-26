@@ -238,8 +238,8 @@ func TestServeArtifactListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := strings.TrimSpace(tok.String())
-	var logs bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&syncWriter{w: &logs}, nil))
+	var logs lockedBuffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
 	ready := make(chan string, 2)
 	done := make(chan error, 1)
 	go func() {
@@ -367,17 +367,6 @@ func TestServeBindErrors(t *testing.T) {
 	}
 }
 
-type syncWriter struct {
-	mu sync.Mutex
-	w  io.Writer
-}
-
-func (s *syncWriter) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.w.Write(p)
-}
-
 type fakeCollector struct {
 	mu    sync.Mutex
 	times []time.Time
@@ -396,13 +385,8 @@ func (c *fakeCollector) CollectBlobs(ctx context.Context, now time.Time) (blobs.
 }
 
 func TestCollectBlobsLoop(t *testing.T) {
-	var logs bytes.Buffer
-	var logMu sync.Mutex
-	log := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
-		logMu.Lock()
-		defer logMu.Unlock()
-		return logs.Write(p)
-	}), &slog.HandlerOptions{Level: slog.LevelDebug}))
+	var logs lockedBuffer
+	log := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	c := &fakeCollector{res: []error{blobs.ErrBusy, errors.New("database is locked")}}
 	clock := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -429,19 +413,13 @@ func TestCollectBlobsLoop(t *testing.T) {
 	if !c.times[0].Equal(clock) {
 		t.Fatal("injected clock not used")
 	}
-	logMu.Lock()
 	out := logs.String()
-	logMu.Unlock()
 	for _, want := range []string{"skipped: store in use", "blob collection stopped", "removed_blobs=2 removed_staging=1 freed_bytes=10"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log lacks %q:\n%s", want, out)
 		}
 	}
 }
-
-type writerFunc func([]byte) (int, error)
-
-func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 // A listener that fails to bind stops startup before any blob collection runs.
 func TestServeBindFailureCollectsNothing(t *testing.T) {
