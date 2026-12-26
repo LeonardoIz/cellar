@@ -286,7 +286,7 @@ export function Outline({ root, text }: { root: RefObject<HTMLElement | null>; t
   function go(h: HTMLElement) {
     setOpen(false);
     h.scrollIntoView?.({ block: "start" });
-    h.focus({ preventScroll: true }); // the app routes by the URL hash, so no #fragment links
+    h.focus({ preventScroll: true }); // without touching the address
   }
 
   return (

@@ -31,7 +31,7 @@ export type Change = {
   title: string;
   author: Author;
   created_at: string;
-  format?: Format; // absent from older servers: markdown
+  format: Format;
   closed?: boolean; // a handoff whose work is done
   historical?: boolean; // a superseded entry
   excerpt?: string; // a short plain-text line from the current body, when the list endpoint provides one
