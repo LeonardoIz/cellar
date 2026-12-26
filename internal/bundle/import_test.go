@@ -462,8 +462,11 @@ func TestTrashStaysOutOfBundles(t *testing.T) {
 	if n := len(g.export(t, "copy").Artifacts); n != len(list)-1 {
 		t.Fatalf("%d artifacts exported, want %d", n, len(list)-1)
 	}
-	if _, err := g.importDir(t, notes, "copy", true); err != nil {
-		t.Fatal(err)
+	if sum := must(g.importDir(t, notes, "copy", true)); sum.RestoredArtifacts != 1 {
+		t.Fatalf("summary %+v", sum)
+	}
+	if sum := must(g.importDir(t, notes, "copy", true)); sum.RestoredArtifacts != 0 {
+		t.Fatalf("summary of a repeat %+v", sum)
 	}
 	if again := must(arts.List(ctx, g.owner, "copy")); len(again) != len(list) {
 		t.Fatalf("%d artifacts after importing again, want %d", len(again), len(list))

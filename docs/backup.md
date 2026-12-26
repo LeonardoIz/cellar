@@ -56,7 +56,7 @@ Entries of other projects that this one cites do not travel, and `export` says h
 
 A bundle with an entry that is, or was, historical, or that cites artifacts, can only be imported by 0.4.0 or later. A cited artifact that had been deleted is not in the bundle: the citation keeps its filename and shows as not available.
 
-Private notes travel only with `-include-notes` on both sides. Clients of the source appear on the target as revoked clients, to keep the names of the authors. Artifact pages become private and get new addresses. Importing the same bundle again changes nothing, and a newer bundle adds its new revisions without touching what you edited.
+Private notes travel only with `-include-notes` on both sides. Clients of the source appear on the target as revoked clients, to keep the names of the authors. Artifact pages become private and get new addresses. Importing the same bundle again only brings back its artifacts that you had moved to the trash, and a newer bundle adds its new revisions without touching what you edited.
 
 ## Import a Markdown file
 
