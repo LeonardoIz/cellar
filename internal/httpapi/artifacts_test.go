@@ -62,8 +62,7 @@ func (e *env) redeem(grantURL string) *httptest.ResponseRecorder {
 	return w
 }
 
-// upload sends body as a raw artifact upload. A nil contentType sends no Content-Type;
-// an unsized body (not a *strings.Reader) is sent chunked, without Content-Length.
+// upload sends a raw body with header name/value pairs. Wrap the body in chunked to hide its length.
 func (e *env) upload(path, token string, body io.Reader, header ...string) response {
 	e.t.Helper()
 	req, _ := http.NewRequest("POST", e.srv.URL+path, body)

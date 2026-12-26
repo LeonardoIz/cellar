@@ -169,10 +169,8 @@ func oauthClient(t *testing.T, a *app, decide func(query string) string) (*mcp.C
 func TestMCPSignIn(t *testing.T) {
 	a, b := passwordApp(t)
 	origin := []string{"Origin", a.srv.URL}
-	for _, slug := range []string{"seen"} {
-		if code, _ := a.call(b, "POST", "/api/v1/projects", `{"slug":"`+slug+`","name":"`+slug+`"}`, origin...); code != 201 {
-			t.Fatal(code)
-		}
+	if code, _ := a.call(b, "POST", "/api/v1/projects", `{"slug":"seen","name":"seen"}`, origin...); code != 201 {
+		t.Fatal(code)
 	}
 	var revoked atomic.Bool
 	decide := func(extra string) func(string) string {

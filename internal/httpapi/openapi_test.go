@@ -442,9 +442,9 @@ func TestOpenAPIConformance(t *testing.T) {
 	e.expect(200, "GET", "/api/v1/projects", client, nil)
 
 	objs := p + "/objects"
-	doc := e.doKeyed("POST", objs, owner, "doc-1", map[string]any{
+	doc := e.do("POST", objs, owner, map[string]any{
 		"type": "document", "title": "Tide gauge review", "body": "## Findings\n\nGauge G-7 drifts 4 mm per month.\n\n## Method\n\nMonthly readings.",
-	})
+	}, "doc-1")
 	if doc.status != 201 {
 		t.Fatalf("create document: %d %v", doc.status, doc.body)
 	}
@@ -489,9 +489,9 @@ func TestOpenAPIConformance(t *testing.T) {
 	e.expect(400, "GET", objs+"/"+docID+"/citations?limit=0", client, nil)
 	e.expect(404, "GET", objs+"/missing/citations", client, nil)
 
-	upd := e.doKeyed("POST", objs+"/"+docID+"/revisions", client, "doc-2", map[string]any{
+	upd := e.do("POST", objs+"/"+docID+"/revisions", client, map[string]any{
 		"expected_revision": 1, "title": "Tide gauge review", "body": "## Findings\n\nGauge G-7 drifts 9 mm per month.",
-	})
+	}, "doc-2")
 	if upd.status != 201 {
 		t.Fatalf("update: %d %v", upd.status, upd.body)
 	}
@@ -697,11 +697,11 @@ func TestOpenAPIConformance(t *testing.T) {
 	// Global memory: owner CRUD with no project in the path, and clients as far as their access goes.
 	gl := "/api/v1/global"
 	e.expect(403, "GET", gl+"/entries", client, nil)
-	g := e.doKeyed("POST", gl+"/entries", owner, "global-1", map[string]any{"kind": "context", "title": "Answer in Spanish", "body": "Unless asked."})
+	g := e.do("POST", gl+"/entries", owner, map[string]any{"kind": "context", "title": "Answer in Spanish", "body": "Unless asked."}, "global-1")
 	if g.status != 201 || g.body["revision"] != float64(1) {
 		t.Fatalf("create global: %d %v", g.status, g.body)
 	}
-	if again := e.doKeyed("POST", gl+"/entries", owner, "global-1", map[string]any{"kind": "context", "title": "Answer in Spanish", "body": "Unless asked."}); again.body["id"] != g.body["id"] {
+	if again := e.do("POST", gl+"/entries", owner, map[string]any{"kind": "context", "title": "Answer in Spanish", "body": "Unless asked."}, "global-1"); again.body["id"] != g.body["id"] {
 		t.Fatalf("idempotent replay: %v", again.body)
 	}
 	gp := gl + "/entries/" + g.body["id"].(string)
