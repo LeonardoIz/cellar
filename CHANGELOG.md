@@ -2,6 +2,25 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the API or the MCP operations.
 
+## 0.4.1 - 2026-12-26
+
+Fixed:
+
+- Repeating `artifacts.write` with the same `idempotency_key`, or an upload to the same link, no longer undoes later changes to the artifact's page. Before, a page made private could become unlisted again. The same key with a different page is now a conflict.
+- Changing only the title or description of a page over MCP no longer makes it unlisted again if it was made private at the same moment.
+- Sections and skill pages are found after a code block that contains other fences, and after a line that starts with inline code. Existing citations stay valid, and semantic search needs no new index.
+- `cellar import` says how many artifacts it brought back from the trash, instead of reporting the project as unchanged.
+- **Download ZIP**: file names fit in 255 bytes and avoid the names Windows reserves, empty canvas notes are valid JSON Canvas, and a historical entry says which one replaces it, in `replaced_by`.
+- Canvas: a tall image keeps its shape inside 320x240, the card of a handoff says Handoff, and the names of exported files keep accented letters without the accent.
+- In the API, `Content-Type` must be `application/json`, in any case and with any parameters, instead of anything that starts that way. A body over the limit is always `413`. OAuth registration refuses anything after the JSON object.
+- Over MCP, the instructions stay within 2 KiB with any alphabet, and the descriptions of `search`, `execute` and `trash.restore` say what they accept.
+
+Removed:
+
+- Addresses from before 0.1 that start with `#/`, and `/settings/projects`. `/map` still leads to Home.
+
+This version does not change the database. If you go back to 0.4.0, repeating an artifact write made with 0.4.1 is a conflict, and a bundle that cites a section only 0.4.1 finds cannot be imported.
+
 ## 0.4.0 - 2026-12-23
 
 - Documents, canvases, notes, findings and decisions can be marked as historical, optionally naming the entry that replaces them. Agents no longer receive them as context, and they stay searchable and flagged. Over MCP, `memory.update` and `documents.update` accept `historical` and `replaced_by`; in the API, they are the fields `status` and `replaced_by`.
