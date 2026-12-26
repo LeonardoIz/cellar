@@ -66,9 +66,9 @@ func (c PageChange) normalize() (PageChange, error) {
 
 // PageEntry is one artifact at its current revision with its page.
 type PageEntry struct {
-	Artifact Artifact
-	Page     ArtifactPage
-	Project  string // name
+	Artifact Artifact     `json:"artifact"`
+	Page     ArtifactPage `json:"page"`
+	Project  string       `json:"project"` // name
 }
 
 // Page returns an artifact's page, private and untitled until SetPage. Only a principal that
@@ -173,7 +173,7 @@ func (a *Artifacts) Pages(ctx context.Context, actor Principal) ([]PageEntry, er
 		return nil, err
 	}
 	defer rows.Close()
-	var list []PageEntry
+	list := []PageEntry{}
 	for rows.Next() {
 		var e PageEntry
 		var created string

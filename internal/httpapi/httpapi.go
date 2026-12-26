@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"mime"
@@ -504,19 +503,17 @@ func historyQuery(w http.ResponseWriter, r *http.Request) (string, int, bool) {
 	if !ok {
 		return "", 0, false
 	}
-	limit := 100
-	if q.Has("limit") {
-		if limit, ok = pageLimit(w, q.Get("limit"), 500); !ok {
-			return "", 0, false
-		}
-	}
-	return q.Get("before"), limit, true
+	limit, ok := pageLimit(w, q, 100)
+	return q.Get("before"), limit, ok
 }
 
-func pageLimit(w http.ResponseWriter, v string, most int) (int, bool) {
-	n, err := strconv.Atoi(v)
-	if err != nil || n < 1 || n > most {
-		writeError(w, http.StatusBadRequest, "invalid", fmt.Sprintf("limit must be 1 to %d", most))
+func pageLimit(w http.ResponseWriter, q url.Values, fallback int) (int, bool) {
+	if !q.Has("limit") {
+		return fallback, true
+	}
+	n, err := strconv.Atoi(q.Get("limit"))
+	if err != nil || n < 1 || n > 500 {
+		writeError(w, http.StatusBadRequest, "invalid", "limit must be 1 to 500")
 		return 0, false
 	}
 	return n, true
@@ -525,12 +522,11 @@ func pageLimit(w http.ResponseWriter, v string, most int) (int, bool) {
 func (a *api) listObjects(w http.ResponseWriter, r *http.Request, p core.Principal) {
 	q := r.URL.Query()
 	opt := core.ListOptions{Type: q.Get("type"), IncludeRemoved: q.Get("include_removed") == "true", Excerpts: q.Get("excerpt") == "true", After: q.Get("after")}
-	limit := 0
-	if q.Has("limit") {
-		var ok bool
-		if limit, ok = pageLimit(w, q.Get("limit"), 500); !ok {
-			return
-		}
+	limit, ok := pageLimit(w, q, 0)
+	if !ok {
+		return
+	}
+	if limit > 0 {
 		opt.Limit = limit + 1 // one more tells whether another page exists
 	}
 	list, err := a.svc.ListObjectsPage(r.Context(), p, r.PathValue("project"), opt)
@@ -570,12 +566,10 @@ func (a *api) listArtifactCitations(w http.ResponseWriter, r *http.Request, p co
 // citations answers with one page of what list finds citing id.
 func (a *api) citations(w http.ResponseWriter, r *http.Request, p core.Principal, id string,
 	find func(context.Context, core.Principal, string, string, string, int) ([]core.Citation, error)) {
-	q, limit := r.URL.Query(), 100
-	if q.Has("limit") {
-		var ok bool
-		if limit, ok = pageLimit(w, q.Get("limit"), 500); !ok {
-			return
-		}
+	q := r.URL.Query()
+	limit, ok := pageLimit(w, q, 100)
+	if !ok {
+		return
 	}
 	list, err := find(r.Context(), p, r.PathValue("project"), id, q.Get("after"), limit+1)
 	out := map[string]any{"citations": list}
@@ -586,12 +580,10 @@ func (a *api) citations(w http.ResponseWriter, r *http.Request, p core.Principal
 }
 
 func (a *api) listOutdatedCitations(w http.ResponseWriter, r *http.Request, p core.Principal) {
-	q, limit := r.URL.Query(), 100
-	if q.Has("limit") {
-		var ok bool
-		if limit, ok = pageLimit(w, q.Get("limit"), 500); !ok {
-			return
-		}
+	q := r.URL.Query()
+	limit, ok := pageLimit(w, q, 100)
+	if !ok {
+		return
 	}
 	list, err := a.svc.OutdatedCitations(r.Context(), p, r.PathValue("project"), q.Get("after"), limit+1)
 	out := map[string]any{"citations": list}
