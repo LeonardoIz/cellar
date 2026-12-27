@@ -2,6 +2,17 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the API or the MCP operations.
 
+## 0.4.2 - 2026-12-27
+
+Fixed:
+
+- The status of an entry and its button share one line, and radio buttons and checkboxes line up with their labels.
+- The revision history of a global entry no longer shows bullets, and lists inside panels no longer end in a double line.
+- More even spacing around **Revision history**, **Cited by**, the version in **Settings**, and quotes and alerts in Markdown.
+- Canvas: on a phone, the toolbar takes two rows instead of three and the note being edited no longer covers the inspector. On a desktop, all the colors fit in one row.
+
+This version does not change the database.
+
 ## 0.4.1 - 2026-12-26
 
 Fixed:
