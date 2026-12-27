@@ -270,7 +270,7 @@ function History({ revs, id, shown, href, onOpen }: { revs: ReturnType<typeof us
       <div>
       <Loaded state={revs} what="the history">
         {(list) => (
-          <ul className="rows" aria-label="Revisions">
+          <ul className="lines" aria-label="Revisions">
             {[...list].reverse().map((r) => (
               <li key={r.revision}>
                 <Go className="line" href={href(id, r.revision)} onGo={() => onOpen(id, r.revision)} {...(r.revision === shown ? { "aria-current": "page" } : {})}>

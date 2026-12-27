@@ -319,7 +319,7 @@ details[open]::details-content { height: auto; opacity: 1; }
 .cap-action .icon { width: 13px; height: 13px; }
 .group, .memory-group { margin: 0 0 2.5rem; }
 details.panel.outdated { margin-bottom: 2rem; }
-.version { margin-top: 2.5rem; }
+.hint.version { margin-top: 2.5rem; }
 
 .row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.75rem; }
 .spread { justify-content: space-between; }
@@ -362,6 +362,7 @@ select { cursor: pointer; appearance: none; padding-right: 1.8rem; background-im
 textarea { resize: vertical; font: var(--md)/1.7 var(--mono); min-height: 285px; }
 textarea.field, textarea.short { min-height: 0; font: inherit; }
 textarea.short { min-height: 140px; font: var(--md)/1.7 var(--mono); }
+input.mono { line-height: calc(1.55em / 0.9); } /* as tall as the other fields */
 label { display: block; margin: 0 0 0.3rem; font-size: var(--md); font-weight: 500; }
 label + input, label + select, label + textarea { margin-bottom: 0.9rem; }
 .field-error { margin: -0.6rem 0 0.9rem; color: var(--danger); font-size: var(--sm); }
@@ -431,10 +432,13 @@ details.panel > summary small { font-weight: 400; color: var(--muted); font-size
 details.panel > summary::after { content: ""; width: 0.4rem; height: 0.4rem; margin-right: 4px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: translateY(-2px) rotate(45deg); transition: transform 220ms var(--ease); }
 details.panel[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
 details.panel > :not(summary) { padding: 0.25rem 2px 1.25rem; }
+/* The panel's own line closes its list. */
+details.panel .lines > :last-child, details.panel .lines > :last-child > .line { border-bottom: 0; }
 
-.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.45rem 1.25rem; margin: 0 0 1.75rem; font-size: var(--md); }
+.facts { display: grid; grid-template-columns: max-content 1fr; align-items: baseline; gap: 0.45rem 1.25rem; margin: 0 0 1.75rem; font-size: var(--md); }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.facts dd > button.small { margin-left: 0.4rem; }
 
 /* ---------- Tags and metadata ---------- */
 
@@ -545,6 +549,7 @@ label.doc-title { display: block; margin: 0; }
 .privacy-choice { display: flex; flex-wrap: wrap; gap: 0.4rem 1.5rem; margin: 0 0 1.25rem; padding: 0; border: 0; font-size: var(--md); }
 .privacy-choice legend { margin-bottom: 0.4rem; padding: 0; font-size: var(--sm); color: var(--muted); }
 .privacy-choice label { display: inline-flex; align-items: baseline; gap: 0.4rem; margin: 0; font-weight: 500; cursor: pointer; }
+.privacy-choice input { align-self: center; margin: 0; }
 .privacy-choice .muted { font-size: var(--sm); font-weight: 400; }
 .privacy-choice .hint { flex-basis: 100%; margin: 0; }
 input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); }
@@ -552,6 +557,7 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); }
 .side-body > section.account, .side-body > div + section.account { margin-bottom: 2.25rem; }
 label.check { display: flex; align-items: center; gap: 8px; font-weight: 400; }
 label.check input { margin: 0; }
+.pair label.check { margin: 0; }
 
 /* ---------- Artifacts ---------- */
 
@@ -714,8 +720,10 @@ div.md-math { margin: 0 0 0.75rem; padding: 0.25rem 0; }
 .doc .markdown h5 { margin: 1.9rem 0 0.7rem; font-size: 1.15rem; }
 .doc .markdown h6 { margin: 1.6rem 0 0.6rem; font-size: 1.05rem; }
 .doc .markdown > :first-child { margin-top: 0; }
-.doc .markdown blockquote { padding: 3px 16px; color: inherit; background: color-mix(in srgb, var(--border) 22%, transparent); }
-.doc .markdown .md-alert { padding: 6px 16px; background: color-mix(in srgb, var(--alert, var(--control)) 6%, transparent); }
+.doc .markdown blockquote { padding: 8px 16px; color: inherit; background: color-mix(in srgb, var(--border) 22%, transparent); }
+.doc .markdown .md-alert { padding: 8px 16px; background: color-mix(in srgb, var(--alert, var(--control)) 6%, transparent); }
+.doc .markdown .md-alert-title { margin-bottom: 0.2rem; }
+.doc .markdown :is(blockquote, .md-alert, .md-details) > :last-child { margin-bottom: 0; }
 .doc .markdown pre { padding: 16px 18px; background: var(--surface); border-radius: var(--radius-sm); font: var(--sm)/1.7 var(--mono); }
 .doc .markdown pre code { font: inherit; }
 .doc .md-table table { width: 100%; }
@@ -764,6 +772,8 @@ div.md-math { margin: 0 0 0.75rem; padding: 0.25rem 0; }
 .sources { margin-top: 2.5rem; }
 .sources > section { margin-bottom: 2rem; }
 .sources details.panel, .entry-body > details.panel, .context-preview { border-top: 1px solid var(--border); }
+.sources details.panel + details.panel { border-top: 0; }
+.entry-body > details.panel { margin-top: 2.5rem; }
 .artifact-body section { margin-top: 2.5rem; }
 .artifact-body section:is(.reading, .art-preview) { margin-top: 0; }
 .reading h1 { flex: 1; min-width: 0; }
@@ -952,7 +962,7 @@ button.md-wiki { display: inline; padding: 0; font: inherit; color: var(--text);
 
 /* Canvas: a wide board that breaks out of the reading column, with a compact icon toolbar and an inspector. */
 .canvas-editor .canvas-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0 0 0.5rem; }
-.canvas-title { flex: 1 1 16rem; min-width: 0; font: var(--title) !important; letter-spacing: -0.02em; border-color: transparent !important; background: transparent !important; padding: 0 !important; }
+.canvas-title { flex: 1 1 16rem; min-width: 0; font: var(--title) !important; letter-spacing: -0.02em; border: 0 !important; background: transparent !important; padding: 0 !important; }
 .canvas-title:focus-visible { box-shadow: none !important; }
 .canvas-state { min-width: 6rem; text-align: right; }
 .board { position: relative; display: flex; flex-direction: column; width: min(1360px, calc(100vw - 32px)); margin: 0 0 1.5rem calc(50% - min(680px, 50vw - 16px)); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
@@ -997,7 +1007,7 @@ textarea.board-inline { position: absolute; z-index: 1; min-height: 0; margin: 0
 .board-menu h2 { margin: 0; font-size: var(--base); }
 .board-menu input { margin: 0.6rem 0; }
 .picker button { width: 100%; justify-content: flex-start; gap: 0.5rem; text-align: left; }
-.board-inspector { position: absolute; top: 8px; right: 8px; width: 260px; max-height: calc(100% - 16px); overflow: auto; padding: 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.board-inspector { position: absolute; z-index: 2; top: 8px; right: 8px; width: 292px; max-height: calc(100% - 16px); overflow: auto; padding: 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 .board-inspector h2 { margin: 0 0 0.5rem; font-size: var(--base); }
 .board-inspector textarea { min-height: 0; font: inherit; font-size: var(--md); }
 .arrow-end { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0.3rem 0.4rem; margin-top: 0.6rem; }
@@ -1015,6 +1025,11 @@ button.swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0
 .board-note:empty { display: none; }
 @media (max-width: 640px) {
   .board-stage { height: 70vh; }
+  /* Two full rows of tools, from 360px. */
+  .board-bar { gap: 0; padding: 6px 4px; }
+  .board-bar button.tool { width: 31px; }
+  .board-bar .sep { display: none; }
+  .zoom-level { min-width: 0; }
   .board-inspector { top: auto; left: 8px; bottom: 8px; width: auto; max-height: 45%; }
   .canvas-state { min-width: 0; text-align: left; }
 }
@@ -1061,6 +1076,7 @@ button.swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0
   .line .largetext { flex-basis: 50%; min-width: 100px; }
   .facts { grid-template-columns: 1fr; gap: 0.1rem; }
   .facts dd { margin-bottom: 0.5rem; }
+  .facts dd > button.small { margin-left: 0; }
   .spaces { grid-template-columns: 1fr 1fr; }
   .space time { display: none; }
   .doc .markdown { font-size: var(--base); }
