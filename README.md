@@ -11,6 +11,8 @@
 
 Start a task in one agent and continue it in another. Cellar keeps the decisions, findings, documents and files of your projects, and gives each agent what it needs to resume, within the number of tokens you choose.
 
+Read [why I built it and how it works](https://me.l7i3.dev/posts/cellar/).
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png">
   <img src="docs/images/home-light.png" alt="Home, with the list of spaces beside a map of their entries">
